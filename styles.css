@@ -389,3 +389,16 @@ table.rp-tbl{border-collapse:collapse;width:100%;font-size:13px}
 .x-btn{border:0;background:transparent;color:inherit;font-weight:800;font-size:15px;cursor:pointer;padding:0 2px;margin-left:2px}
 .user-row select,.team-site select{min-height:40px;font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:0 8px}
 .imp-row{display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px}
+/* v2.1 QR sign-off proof */
+.badge.qr-ok{background:#e3f6ea;color:#11643a;border:1px solid #9bd3b0;font-weight:700}
+.badge.qr-no{background:#f1f1f1;color:#666;border:1px solid #d5d5d5}
+.notice.qr-locked{background:#fff4e5;color:#6d3c00;border:1px solid #f0c58a}
+.notice.qr-unlocked{background:#e3f6ea;color:#11643a;border:1px solid #9bd3b0}
+.btn.locked{opacity:.55}
+.btn.demo-sim{border-style:dashed}
+@media (prefers-color-scheme: dark){
+  .badge.qr-ok{background:#123a24;color:#a8e6c0;border-color:#2c6b47}
+  .badge.qr-no{background:#2a2a2a;color:#aaa;border-color:#444}
+  .notice.qr-locked{background:#3a2a10;color:#ffd9a8;border-color:#6b4a1c}
+  .notice.qr-unlocked{background:#123a24;color:#a8e6c0;border-color:#2c6b47}
+}

@@ -1,4 +1,4 @@
-# Asset Tagger (v2.0.0)
+# Asset Tagger (v2.1.0)
 
 **Showcase page:** https://aperry1320.github.io/asset-tagger/demo/ ·
 **Live demo with sample data:** https://aperry1320.github.io/asset-tagger/?demo=1
@@ -7,6 +7,25 @@ Offline-first, mobile-first web app for tagging HVAC / mechanical equipment on j
 (AHUs, RTUs, chillers, boilers, pumps, VAVs, FCUs, exhaust fans, cooling towers, heat exchangers, VRF units…).
 
 Plain static files, no build step. Since v2.0, sign-in, roles and team sync use Supabase (see below); data is cached in the phone's browser (IndexedDB) so it works offline.
+
+## QR-verified sign-off (v2.1.0)
+- Completing an inspection and marking a filter/belt **Replaced** are locked until the user scans **that asset's** QR tag
+  (camera, or "Scan from photo") in the current browser session (kept 4 hours, per tab). A scan of a different tag is
+  rejected ("You scanned VAV-1, but this is AHU-1"); the sign-off scanner has no type-the-tag box, and typed tags on the
+  main scanner open the asset but never unlock sign-off.
+- Locked state: amber **🔒 Sign-off locked** card with **📷 Scan tag to sign off**, and a greyed **🔒 Complete** button
+  (tapping it opens the scanner). After a matching scan the card turns green and **Complete (n/n)** unlocks.
+- Scanning a tag from the main scan screen counts as proof for that asset and offers its in-progress / overdue /
+  due-this-month inspection (**Start / Continue inspection**), already unlocked.
+- Proof saved on the record: `scanVerified`, `scanAt`, `scanBy`, `scanById`, `scanMethod` (camera / photo / demo) on
+  inspections and `replacedProof{date, ...}` on filters/belts. Shown as **✓ Verified by QR scan** in the inspection view,
+  history (✓ QR), printable report ("Sign-off proof"), email/share text, and Excel (QR Verified / QR Scan Time / QR
+  Scanned By; "Replaced – QR Verified" on parts lists). Reopening an inspection clears its proof; hand-editing a
+  last-replaced date drops that part's proof. Older records show "Not QR-verified".
+- Demo mode (`?demo=1`) adds a clearly labeled **🧪 Simulate scan (demo only)** button in the sign-off scanner.
+- Database: migration `20261201000001_scan_proof.sql` adds `scan_verified, scan_at, scan_by, scan_by_id, scan_method`
+  to `inspections` and `last_scan_verified, last_scan_at, last_scan_by, last_scan_by_id` to `parts` (filled by the
+  existing trigger from `assets.data`; RLS unchanged). The offline queue syncs the proof as part of the asset record.
 
 ## Accounts, roles & team sync (v2.0.0)
 

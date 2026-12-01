@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -222,6 +222,69 @@ function loadScript(src) {
 const loadXLSX = () => window.XLSX ? Promise.resolve() : loadScript('vendor/xlsx.full.min.js');
 const loadScanner = () => window.Html5Qrcode ? Promise.resolve() : loadScript('vendor/html5-qrcode.min.js');
 
+/* ---------------- QR sign-off proof (v2.1) ----------------
+   Signing off maintenance (completing an inspection, marking a filter/belt replaced) needs a scan of THAT asset's
+   QR tag in this browser session (sessionStorage, 4 h). Camera or photo-of-tag scans count; typed tags never do.
+   Demo mode adds a clearly labeled "Simulate scan (demo only)" button. The proof is saved on the signed-off record. */
+const SCAN_TTL_MS = 4 * 60 * 60 * 1000;
+const PROOF_METHODS = ['camera', 'photo', 'demo'];
+const Proof = {
+  key() { return LSK('at-scan-proofs'); },
+  all() { try { return JSON.parse(sessionStorage.getItem(this.key()) || '{}') || {}; } catch (e) { return {}; } },
+  _save(o) { try { sessionStorage.setItem(this.key(), JSON.stringify(o)); } catch (e) {} },
+  idOf(a) { return a.id || ('tag:' + normTag(a.tag)); },
+  get(a) {
+    if (!a) return null;
+    const p = this.all()[this.idOf(a)];
+    if (!p || !p.verified || normTag(p.tag) !== normTag(a.tag) || !(Date.now() - Date.parse(p.at) < SCAN_TTL_MS)) return null;
+    if (p.method === 'demo' && !DEMO) return null;
+    return p;
+  },
+  /** Only camera / photo / demo-simulated scans make proof; 'typed' (or unknown) returns null. */
+  record(a, method) {
+    if (!a || !PROOF_METHODS.includes(method) || (method === 'demo' && !DEMO)) return null;
+    const p = {verified: true, at: nowISO(), method, tag: normTag(a.tag), by: proofUser(), byId: CLOUD_ON && Cloud.me ? Cloud.me.id : ''};
+    const o = this.all(); o[this.idOf(a)] = p; this._save(o); return p;
+  },
+  clear() { try { sessionStorage.removeItem(this.key()); } catch (e) {} },
+};
+function proofUser() {
+  if (CLOUD_ON && Cloud.me) return Cloud.me.full_name || Cloud.me.email || '';
+  return localStorage.getItem(LSK('at-inspector')) || (DEMO ? 'Demo user' : 'This device');
+}
+/** Fields saved on the signed-off record (inspection, or a part's replacedProof). */
+const proofFields = p => p ? {scanVerified: true, scanAt: p.at, scanBy: p.by || '', scanById: p.byId || '', scanMethod: p.method}
+  : {scanVerified: false, scanAt: '', scanBy: '', scanById: '', scanMethod: ''};
+const METHOD_LABEL = {camera: 'camera scan', photo: 'photo of tag', demo: 'simulated – demo only'};
+function proofText(r) {
+  if (!r || !r.scanVerified) return 'Not verified by QR scan';
+  return `Verified by QR scan${r.scanAt ? ' ' + new Date(r.scanAt).toLocaleString() : ''}${r.scanBy ? ' by ' + r.scanBy : ''}${r.scanMethod ? ' (' + (METHOD_LABEL[r.scanMethod] || r.scanMethod) + ')' : ''}`;
+}
+const proofBadge = (r, short) => r && r.scanVerified
+  ? `<span class="badge qr-ok" title="${esc(proofText(r))}">✓ ${short ? 'QR' : 'Verified by QR scan'}</span>`
+  : (short ? '' : '<span class="badge qr-no">Not QR-verified</span>');
+/** Make sure this session has a scan of asset a's own tag. Resolves to the proof, or null (cancelled / wrong tag). */
+function requireScan(a, why = 'sign off') {
+  const have = Proof.get(a); if (have) return Promise.resolve(have);
+  return new Promise(res => {
+    let settled = false; const done = v => { if (!settled) { settled = true; res(v); } };
+    openScanner(null, (text, method) => {
+      const got = normTag(extractTag(text));
+      if (got !== normTag(a.tag)) {
+        const m = modal({title: 'Wrong tag', body: `<p>You scanned <b>${esc(got || '(unreadable)')}</b>, but this is <b>${esc(a.tag)}</b>.</p>
+          <p class="small">Scan the QR tag on <b>${esc(a.tag)}</b> itself to ${esc(why)}.</p>`,
+          onClose: () => done(null),
+          actions: [{label: 'Cancel'}, {label: '📷 Scan again', cls: 'primary', onClick: () => { const p = requireScan(a, why); settled = true; p.then(res); }}]});
+        m.el.id = 'wrongTagDlg';
+        return;
+      }
+      const p = Proof.record(a, method);
+      if (!p) { toast('Typed tags can’t sign off – scan the QR tag'); return done(null); }
+      toast(`✓ ${a.tag} tag verified – sign-off unlocked`, 2600); done(p);
+    }, {verify: a, why, onCancel: () => done(null)});
+  });
+}
+
 function guessTypeFromTag(tag) {
   const m = normTag(tag).match(/^[A-Z]+/);
   return m ? (TYPE_ALIASES[m[0].toLowerCase()] || '') : '';
@@ -424,8 +487,13 @@ function normPart(p) {
   let freq = Math.round(Number(p.freq)); if (!isFinite(freq) || freq < 1) freq = DEFAULT_FREQ[kind]; if (freq > 120) freq = 120;
   let qty = Math.round(Number(p.qty)); if (!isFinite(qty) || qty < 1) qty = 1; if (qty > 9999) qty = 9999;
   const lastReplaced = toISODate(p.lastReplaced) || '';
-  return {id: p.id || uid(), kind, size: String(p.size ?? '').trim(), qty, freq, lastReplaced,
+  const out = {id: p.id || uid(), kind, size: String(p.size ?? '').trim(), qty, freq, lastReplaced,
     dueManual: lastReplaced ? '' : (toISODate(p.dueManual) || ''), notes: String(p.notes ?? '').trim()};
+  // QR proof belongs to one replacement: dropped if the last-replaced date is changed by hand.
+  const rp = p.replacedProof;
+  if (rp && rp.scanVerified && lastReplaced && rp.date === lastReplaced)
+    out.replacedProof = {date: rp.date, scanVerified: true, scanAt: String(rp.scanAt || ''), scanBy: String(rp.scanBy || ''), scanById: String(rp.scanById || ''), scanMethod: String(rp.scanMethod || '')};
+  return out;
 }
 const assetParts = a => Array.isArray(a && a.parts) ? a.parts.map(normPart) : [];
 /** Next due = last replaced + frequency; with no last-replaced date, the manually entered next due date. */
@@ -550,12 +618,13 @@ function partsEmail(ctx, to = []) {
   const body = mail.join('\r\n');
   return {subject, text, body, truncated, omitted, mailto: buildMailto(to, subject, body)};
 }
-const PART_LIST_HEADERS = ['Project', 'Asset Tag', 'Equipment Type', 'Building', 'Floor', 'Room / Location', 'Area Served', 'Part Type', 'Size / Part #', 'Qty', 'Frequency', 'Frequency (months)', 'Last Replaced', 'Next Due', 'Due Status', 'Part Notes'];
+const PART_LIST_HEADERS = ['Project', 'Asset Tag', 'Equipment Type', 'Building', 'Floor', 'Room / Location', 'Area Served', 'Part Type', 'Size / Part #', 'Qty', 'Frequency', 'Frequency (months)', 'Last Replaced', 'Next Due', 'Due Status', 'Part Notes', 'Replaced – QR Verified'];
 function partRow(project, a, p, due, statusLabel) {
   return {'Project': project ? project.name : '', 'Asset Tag': a.tag || '', 'Equipment Type': a.type || '', 'Building': a.building || '', 'Floor': a.floor || '',
     'Room / Location': a.room || '', 'Area Served': a.areaServed || '', 'Part Type': p.kind, 'Size / Part #': p.size, 'Qty': p.qty,
     'Frequency': freqLabel(p.freq), 'Frequency (months)': p.freq, 'Last Replaced': p.lastReplaced || '', 'Next Due': due != null ? due : partNextDue(p),
-    'Due Status': statusLabel != null ? statusLabel : partStatus(p).label, 'Part Notes': p.notes || ''};
+    'Due Status': statusLabel != null ? statusLabel : partStatus(p).label, 'Part Notes': p.notes || '',
+    'Replaced – QR Verified': p.lastReplaced ? (p.replacedProof && p.replacedProof.scanVerified ? 'Yes – ' + proofText(p.replacedProof).replace(/^Verified by QR scan ?/, '') : 'No') : ''};
 }
 const autoCols = (headers, rows) => headers.map(h => ({wch: Math.min(45, Math.max(String(h).length + 2, ...rows.map(r => String(r[h] ?? '').length + 1)))}));
 async function buildPartsXlsx(ctx) {
@@ -583,10 +652,11 @@ async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
   try { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e) { return false; }
 }
-async function markPartReplaced(aid, partId) {
+async function markPartReplaced(aid, partId, proof) {
+  if (!proof || !proof.verified) throw new Error('Scan the asset’s QR tag to mark it replaced');
   const a = await Data.asset(aid); if (!a) return null;
   const parts = assetParts(a); const p = parts.find(x => x.id === partId); if (!p) return null;
-  p.lastReplaced = today(); p.dueManual = '';
+  p.lastReplaced = today(); p.dueManual = ''; p.replacedProof = {date: p.lastReplaced, ...proofFields(proof)};
   a.parts = parts; await Data.saveAsset(a);
   return {asset: a, part: p, next: partNextDue(p)};
 }
@@ -639,8 +709,9 @@ async function renderParts(pid, q) {
     return `<div class="due-row"><div class="main">
       <div><b>${esc(p.qty)} × ${esc(p.size || '(size not set)')}</b> <span class="badge">${esc(p.kind)}</span></div>
       <div class="small ${bucket === 'overdue' ? 'over-txt' : 'muted'}">${bucket === 'overdue' ? 'Overdue – was due' : 'Due'} ${esc(fmtDate(h.due))}${h.projected ? ' (projected)' : ''} · ${esc(freqLabel(p.freq))}</div>
+      ${p.lastReplaced ? `<div class="small muted">Last replaced ${esc(fmtDate(p.lastReplaced))} ${proofBadge(p.replacedProof, true)}</div>` : ''}
       ${p.notes ? `<div class="small muted">${esc(p.notes)}</div>` : ''}</div>
-      <button class="btn sm" data-rep="${esc(h.asset.id)}|${esc(p.id)}" title="Mark replaced today">✓ Replaced</button></div>`;
+      <button class="btn sm" data-rep="${esc(h.asset.id)}|${esc(p.id)}" title="Scan the unit's tag, then mark replaced today">${Proof.get(h.asset) ? '✓ Replaced' : '📷 Replaced'}</button></div>`;
   };
   const groupCards = (groups, bucket) => groups.map(g => `<div class="card due-asset ${bucket === 'overdue' ? 'is-over' : ''}">
     <a class="due-head" href="#/p/${encodeURIComponent(g.project.id)}/a/${encodeURIComponent(g.asset.id)}">
@@ -712,8 +783,9 @@ async function renderParts(pid, q) {
     const b = e.target.closest('[data-rep]'); if (!b) return;
     const [aid, partId] = b.dataset.rep.split('|');
     const h = ctx.hits.find(x => x.asset.id === aid && x.part.id === partId); if (!h) return;
-    if (!await confirmBox('Mark replaced today?', `${esc(h.part.kind)} <b>${esc(h.part.size)}</b> on ${esc(h.asset.tag)} replaced ${esc(fmtDate(today()))}. Next due becomes <b>${esc(fmtDate(partNextDue({...h.part, lastReplaced: today()})))}</b>.`, 'Mark replaced')) return;
-    const r = await markPartReplaced(aid, partId);
+    const proof = await requireScan(h.asset, 'mark it replaced'); if (!proof) return;
+    if (!await confirmBox('Mark replaced today?', `${esc(h.part.kind)} <b>${esc(h.part.size)}</b> on ${esc(h.asset.tag)} replaced ${esc(fmtDate(today()))}. Next due becomes <b>${esc(fmtDate(partNextDue({...h.part, lastReplaced: today()})))}</b>.<br><span class="small">${proofBadge({scanVerified: true})} ${esc(h.asset.tag)} tag scanned.</span>`, 'Mark replaced')) return;
+    const r = await markPartReplaced(aid, partId, proof);
     if (r) { toast(`${r.asset.tag}: ${r.part.kind} replaced – next due ${fmtDate(r.next)}`, 3000); route(); }
   };
 }
@@ -849,7 +921,7 @@ function inspCardHtml(pid, a) {
   const tpl = getTemplate(a.type), nItems = tpl.items.length + assetExtra(a).length;
   const hist = list.map(i => { const c = inspCounts(i);
     return `<a class="ih-row" href="${inspHref(pid, a.id, i.id)}"><div class="main">
-      <div><b>${esc(fmtDate(i.date))}</b> ${inspResultPill(i)}</div>
+      <div><b>${esc(fmtDate(i.date))}</b> ${inspResultPill(i)}${i.status === 'complete' ? ' ' + proofBadge(i, true) : ''}</div>
       <div class="small muted">${esc(i.inspector || 'No inspector')} · ${i.status === 'complete' ? `${c.done} done, ${c.na} N/A, ${c.fail} failed` : `${c.answered}/${c.total} answered`}${c.open ? ` · <b class="over-txt">${defic(c.open)} open</b>` : ''}</div></div><span class="chev">›</span></a>`; }).join('');
   return `<div class="card insp-card" id="inspCard"><div class="lbl">Inspections</div>
     <div class="insp-sum">
@@ -970,6 +1042,7 @@ function renderInspEdit(p, a, insp) {
         <div class="field" style="margin:0"><label for="iDate">Inspection date</label><input id="iDate" type="date" value="${esc(insp.date)}"></div>
         <div class="field" style="margin:0"><label for="iBy">Inspector</label><input id="iBy" value="${esc(insp.inspector)}" placeholder="Your name" autocomplete="name"></div>
       </div></div>
+    <div id="iLock"></div>
     <div class="card insp-prog" id="iProg"></div>
     <div id="iItems">${insp.items.map(itemHtml).join('')}</div>
     <div class="row"><button class="btn sm" id="iAddItem">+ Add item to this inspection</button></div>
@@ -979,10 +1052,21 @@ function renderInspEdit(p, a, insp) {
     const c = inspCounts(insp), pct = c.reqTotal ? Math.round(100 * c.reqDone / c.reqTotal) : 100;
     $('#iProg').innerHTML = `<div class="ip-head"><span><b class="ip-n">${c.reqDone}/${c.reqTotal}</b> required complete</span><span class="muted small">${c.answered}/${c.total} items answered${c.fail ? ` · <b class="over-txt">${c.fail} failed</b>` : ''}</span></div>
       <div class="progress"><span style="width:${pct}%"></span></div>`;
-    const b = $('#iDone'); if (b) { b.innerHTML = `Complete (${c.reqDone}/${c.reqTotal})`; b.classList.toggle('disabled', c.reqDone < c.reqTotal); }
+    const b = $('#iDone'), ok = !!Proof.get(a);
+    if (b) { b.innerHTML = ok ? `Complete (${c.reqDone}/${c.reqTotal})` : '🔒 Complete'; b.classList.toggle('disabled', !ok || c.reqDone < c.reqTotal); b.classList.toggle('locked', !ok); b.title = ok ? '' : `Locked – scan the ${a.tag} QR tag to unlock`; }
   };
+  const renderLock = () => {
+    const pr = Proof.get(a);
+    $('#iLock').innerHTML = pr
+      ? `<div class="notice qr-unlocked" id="iLockState" data-state="unlocked"><b>✓ Tag verified by QR scan</b> ${esc(new Date(pr.at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}))}${pr.method === 'demo' ? ' <span class="badge">simulated – demo</span>' : ''}<div class="small">Sign-off is unlocked for ${esc(a.tag)}.</div></div>`
+      : `<div class="notice qr-locked" id="iLockState" data-state="locked"><b>🔒 Sign-off locked</b><div class="small" style="margin-top:2px">Scan the QR tag on <b>${esc(a.tag)}</b> to unlock <b>Complete</b>. Typing the tag doesn’t count.</div>
+        <button class="btn primary block" id="iScanLock" style="margin-top:10px">📷 Scan tag to sign off</button></div>`;
+    const sb = $('#iScanLock'); if (sb) sb.onclick = () => doScan();
+    renderProg();
+  };
+  const doScan = async () => { const pr = await requireScan(a, 'sign off'); renderLock(); return pr; };
   setBottomBar(`<button class="btn" id="iSave">Save draft</button><button class="btn primary" id="iDone">Complete</button>`);
-  renderProg();
+  renderLock();
   let timer = null;
   let chain = Promise.resolve();
   const persist = () => { clearTimeout(timer); timer = null; const {items, ...rest} = insp; const snap = {...rest, items: items.map(({_noteOpen, ...x}) => ({...x}))};
@@ -1069,6 +1153,7 @@ function renderInspEdit(p, a, insp) {
         const el = $(`#ii-${CSS.escape(b.dataset.goto)}`); if (el) { el.scrollIntoView({block: 'center'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } });
       return;
     }
+    if (!Proof.get(a)) { if (!await doScan()) return; } // QR sign-off gate: scan THIS unit's tag
     signOffDialog(p, a, insp, async () => { clearTimeout(timer); timer = null; });
   };
 }
@@ -1082,12 +1167,14 @@ function signOffDialog(p, a, insp, beforeSave) {
     <div class="field"><label>Signature <span class="muted">(optional – draw with your finger)</span></label>
       <canvas id="soSig" class="sig-pad" width="600" height="200" aria-label="Signature pad"></canvas>
       <button type="button" class="linkbtn" id="soClear">Clear signature</button></div>
+    <p class="small" style="margin:0 0 6px">${proofBadge({scanVerified: !!Proof.get(a)})} ${esc(a.tag)} tag scanned – saved with this sign-off.</p>
     <p class="muted small">Completing locks the results. You can reopen it later if something needs correcting.</p>`,
     actions: [{label: 'Cancel'}, {label: '✓ Sign &amp; complete', cls: 'primary', onClick: async d => {
       const name = $('#soName', d).value.trim(); if (!name) { toast('Enter the inspector name'); $('#soName', d).focus(); return false; }
+      const proof = Proof.get(a); if (!proof) { toast(`Scan the ${a.tag} QR tag first`); return; }
       await beforeSave();
       const fresh = await Data.asset(a.id); const cur = fresh && (fresh.inspections || []).find(x => x.id === insp.id) || insp;
-      Object.assign(cur, {inspector: name, signedName: name, signature: drawn ? $('#soSig', d).toDataURL('image/png') : '', status: 'complete', completedAt: nowISO()});
+      Object.assign(cur, {inspector: name, signedName: name, signature: drawn ? $('#soSig', d).toDataURL('image/png') : '', status: 'complete', completedAt: nowISO()}, proofFields(proof));
       localStorage.setItem(LSK('at-inspector'), name);
       await saveInspection(a.id, cur);
       toast(`${a.tag}: inspection complete – ${result}`, 3000);
@@ -1116,7 +1203,7 @@ function inspText(p, a, insp) {
   if (reads.length) { L.push('', 'READINGS:'); reads.forEach(x => L.push(`- ${x.text}: ${x.value}${x.unit ? ' ' + x.unit : ''}`)); }
   L.push('', 'CHECKLIST:'); insp.items.forEach((x, i) => L.push(`${i + 1}. [${RES_LABEL[x.result || '']}] ${x.text}${x.value ? ` - ${x.value}${x.unit ? ' ' + x.unit : ''}` : ''}${x.note && x.result !== 'fail' ? ` - ${x.note}` : ''}`));
   if (insp.notes) L.push('', 'NOTES:', insp.notes);
-  if (insp.status === 'complete') L.push('', `Signed off by ${insp.signedName || insp.inspector || '-'}${insp.completedAt ? ' on ' + new Date(insp.completedAt).toLocaleString() : ''}.`);
+  if (insp.status === 'complete') L.push('', `Signed off by ${insp.signedName || insp.inspector || '-'}${insp.completedAt ? ' on ' + new Date(insp.completedAt).toLocaleString() : ''}.`, `Sign-off proof: ${proofText(insp)}.`);
   const text = L.join('\n');
   let body = L.join('\r\n'); const mk = b => buildMailto([], subject, b);
   if (mk(body).length > MAILTO_MAX) { while (L.length > 8 && mk(L.join('\r\n') + '\r\n...').length > MAILTO_MAX) L.pop(); body = L.join('\r\n') + '\r\n...(shortened – print the full report to PDF and attach it)'; }
@@ -1141,7 +1228,8 @@ async function renderInspView(p, a, insp) {
     <div class="hero insp-hero"><div class="tag">${esc(a.tag)}</div>
       <div class="meta"><span class="badge">${esc(a.type || '—')}</span>${inspResultPill(insp)}</div>
       <dl class="kv" style="margin-top:10px"><dt>Date</dt><dd>${esc(fmtDate(insp.date))}</dd><dt>Inspector</dt><dd>${esc(insp.inspector || '—')}</dd>
-        <dt>Completed</dt><dd>${esc(insp.completedAt ? new Date(insp.completedAt).toLocaleString() : '—')}</dd><dt>Project</dt><dd>${esc(p.name)}</dd></dl></div>
+        <dt>Completed</dt><dd>${esc(insp.completedAt ? new Date(insp.completedAt).toLocaleString() : '—')}</dd><dt>Project</dt><dd>${esc(p.name)}</dd>
+        <dt>Sign-off proof</dt><dd id="iProof">${proofBadge(insp)}</dd></dl></div>
     <div class="due-summary"><div><span class="n">${c.done}</span> done</div><div><span class="n">${c.na}</span> N/A</div><div class="${c.fail ? 'over-txt' : ''}"><span class="n">${c.fail}</span> failed</div>${c.total - c.answered ? `<div><span class="n">${c.total - c.answered}</span> not checked</div>` : ''}</div>
     ${fails.length ? `<div class="card def-card"><div class="lbl over-txt">Deficiencies (${fails.length}${c.open !== fails.length ? `, ${c.open} open` : ''})</div>
       ${fails.map(it => `<div class="def-row ${it.resolvedAt ? 'resolved' : ''}"><div class="main"><b>${esc(it.text)}</b>${it.value ? ` <span class="badge">${esc(it.value)}${it.unit ? ' ' + esc(it.unit) : ''}</span>` : ''}
@@ -1152,7 +1240,8 @@ async function renderInspView(p, a, insp) {
       <div class="main"><div>${i + 1}. ${esc(it.text)}${it.required ? '' : ' <span class="muted small">(optional)</span>'}</div>
       ${it.value ? `<div class="small"><b>${esc(it.value)}${it.unit ? ' ' + esc(it.unit) : ''}</b></div>` : ''}${it.note && it.result !== 'fail' ? `<div class="small muted">${esc(it.note)}</div>` : ''}${it.result !== 'fail' ? phs(it) : ''}</div></li>`).join('')}</ul></div>
     ${insp.notes ? `<div class="card"><div class="lbl">Notes</div><div style="white-space:pre-wrap">${esc(insp.notes)}</div></div>` : ''}
-    <div class="card"><div class="lbl">Sign-off</div><p style="margin:4px 0">${esc(insp.signedName || insp.inspector || '—')}</p>${insp.signature ? `<img class="sig-img" src="${esc(insp.signature)}" alt="Signature">` : '<p class="muted small" style="margin:0">No signature drawn.</p>'}</div>`;
+    <div class="card"><div class="lbl">Sign-off</div><p style="margin:4px 0">${esc(insp.signedName || insp.inspector || '—')}</p>${insp.signature ? `<img class="sig-img" src="${esc(insp.signature)}" alt="Signature">` : '<p class="muted small" style="margin:0">No signature drawn.</p>'}
+      <p class="small" style="margin:8px 0 0">${proofBadge(insp)} <span class="muted">${esc(insp.scanVerified ? proofText(insp).replace(/^Verified by QR scan ?/, '') : 'Signed off before QR sign-off was required, or without a scan.')}</span></p></div>`;
   setBottomBar(`<a class="btn" id="iReport" href="${inspHref(pid, aid, insp.id, '?report=1')}">${ICON.print} Report</a><button class="btn primary" id="iShare">✉️ Share / email</button>`);
   $('#iShare').onclick = () => shareInspDialog(p, a, insp);
   view.onclick = async e => {
@@ -1174,8 +1263,8 @@ async function renderInspView(p, a, insp) {
       const k = b.dataset.m;
       if (k === 'report') go(`${back}/i/${encodeURIComponent(insp.id)}?report=1`);
       if (k === 'share') shareInspDialog(p, a, insp);
-      if (k === 'reopen' && await confirmBox('Reopen inspection?', 'It goes back to draft so results can be changed. Sign off again to complete it.', 'Reopen')) {
-        insp.status = 'draft'; insp.completedAt = ''; await saveInspection(aid, insp); route();
+      if (k === 'reopen' && await confirmBox('Reopen inspection?', 'It goes back to draft so results can be changed. Sign off again (with a new QR scan of the tag) to complete it.', 'Reopen')) {
+        Object.assign(insp, {status: 'draft', completedAt: ''}, proofFields(null)); await saveInspection(aid, insp); route();
       }
       if (k === 'del' && await confirmBox('Delete inspection?', `Permanently delete the ${esc(fmtDate(insp.date))} inspection of ${esc(a.tag)} and its photos?`, 'Delete', true)) {
         await deleteInspection(aid, insp.id); toast('Inspection deleted'); go(back);
@@ -1198,7 +1287,7 @@ async function renderInspReport(p, a, insp) {
       <div class="rp-grid">
         <table class="rp-kv"><tbody>${kv('Asset tag', a.tag)}${kv('Type', a.type)}${kv('Manufacturer', a.manufacturer)}${kv('Model', a.model)}${kv('Serial', a.serial)}${kv('Capacity', a.capacity)}${kv('Location', plainLoc(a))}</tbody></table>
         <table class="rp-kv"><tbody>${kv('Inspection date', fmtDate(insp.date))}${kv('Inspector', insp.inspector || '—')}${kv('Status', insp.status === 'complete' ? 'Complete' : 'Draft')}
-          <tr><th>Result</th><td><b class="${c.fail ? 'over-txt' : 'ok-txt'}">${esc(r)}</b></td></tr>${kv('Items', `${c.done} done · ${c.na} N/A · ${c.fail} failed${c.total - c.answered ? ` · ${c.total - c.answered} not checked` : ''}`)}${kv('Next due', inspNextDue(a) ? fmtDate(inspNextDue(a)) : '')}</tbody></table>
+          <tr><th>Result</th><td><b class="${c.fail ? 'over-txt' : 'ok-txt'}">${esc(r)}</b></td></tr>${kv('Items', `${c.done} done · ${c.na} N/A · ${c.fail} failed${c.total - c.answered ? ` · ${c.total - c.answered} not checked` : ''}`)}${kv('Next due', inspNextDue(a) ? fmtDate(inspNextDue(a)) : '')}${insp.status === 'complete' ? `<tr><th>Sign-off proof</th><td>${insp.scanVerified ? '<b class="ok-txt">✓ Verified by QR scan</b><br>' + esc(proofText(insp).replace(/^Verified by QR scan ?/, '')) : 'Not verified by QR scan'}</td></tr>` : ''}</tbody></table>
       </div>
       ${fails.length ? `<h3 class="rp-h over-txt">Deficiencies (${fails.length})</h3><table class="rp-tbl"><thead><tr><th>Item</th><th>Note</th><th>Status</th></tr></thead><tbody>
         ${fails.map(x => `<tr><td>${esc(x.text)}${x.value ? `<br><b>${esc(x.value)} ${esc(x.unit)}</b>` : ''}</td><td>${esc(x.note)}</td><td>${x.resolvedAt ? 'Resolved ' + esc(fmtDate(x.resolvedAt)) : '<b>Open</b>'}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -1320,7 +1409,7 @@ async function renderChecklistEdit(type) {
   };
 }
 /* ---- Export rows ---- */
-const INSP_HEADERS = ['Project', 'Asset Tag', 'Equipment Type', 'Building', 'Floor', 'Room / Location', 'Inspection Date', 'Inspector', 'Status', 'Result', 'Items', 'Done', 'N/A', 'Failed', 'Not Checked', 'Open Deficiencies', 'Readings', 'Notes', 'Signed By', 'Signature', 'Completed At', 'Inspection ID'];
+const INSP_HEADERS = ['Project', 'Asset Tag', 'Equipment Type', 'Building', 'Floor', 'Room / Location', 'Inspection Date', 'Inspector', 'Status', 'Result', 'Items', 'Done', 'N/A', 'Failed', 'Not Checked', 'Open Deficiencies', 'Readings', 'Notes', 'Signed By', 'Signature', 'Completed At', 'QR Verified', 'QR Scan Time', 'QR Scanned By', 'Inspection ID'];
 const INSP_ITEM_HEADERS = ['Project', 'Asset Tag', 'Equipment Type', 'Inspection Date', 'Inspector', 'Inspection Status', '#', 'Item', 'Required', 'Result', 'Reading', 'Unit', 'Note', 'Photos', 'Deficiency Status', 'Inspection ID'];
 function inspRows(project, assets, phCount = {}) {
   const ins = [], items = [];
@@ -1329,7 +1418,9 @@ function inspRows(project, assets, phCount = {}) {
     ins.push({...base, 'Building': a.building || '', 'Floor': a.floor || '', 'Room / Location': a.room || '', 'Inspection Date': i.date || '', 'Inspector': i.inspector || '',
       'Status': i.status === 'complete' ? 'Complete' : 'Draft', 'Result': inspResult(i), 'Items': c.total, 'Done': c.done, 'N/A': c.na, 'Failed': c.fail, 'Not Checked': c.total - c.answered,
       'Open Deficiencies': c.open, 'Readings': (i.items || []).filter(x => x.value).map(x => `${x.text}: ${x.value}${x.unit ? ' ' + x.unit : ''}`).join('; '), 'Notes': i.notes || '',
-      'Signed By': i.status === 'complete' ? (i.signedName || i.inspector || '') : '', 'Signature': i.signature ? 'Yes' : 'No', 'Completed At': i.completedAt ? new Date(i.completedAt).toLocaleString() : '', 'Inspection ID': i.id});
+      'Signed By': i.status === 'complete' ? (i.signedName || i.inspector || '') : '', 'Signature': i.signature ? 'Yes' : 'No', 'Completed At': i.completedAt ? new Date(i.completedAt).toLocaleString() : '',
+      'QR Verified': i.status === 'complete' ? (i.scanVerified ? (i.scanMethod === 'demo' ? 'Yes (demo simulated)' : 'Yes') : 'No') : '', 'QR Scan Time': i.scanVerified && i.scanAt ? new Date(i.scanAt).toLocaleString() : '',
+      'QR Scanned By': i.scanVerified ? (i.scanBy || '') : '', 'Inspection ID': i.id});
     (i.items || []).forEach((x, n) => items.push({...base, 'Inspection Date': i.date || '', 'Inspector': i.inspector || '', 'Inspection Status': i.status === 'complete' ? 'Complete' : 'Draft', '#': n + 1,
       'Item': x.text, 'Required': x.required ? 'Yes' : 'No', 'Result': RES_LABEL[x.result || ''], 'Reading': x.value || '', 'Unit': x.unit || '', 'Note': x.note || '', 'Photos': phCount[i.id + '|' + x.id] || 0,
       'Deficiency Status': x.result === 'fail' ? (x.resolvedAt ? `Resolved ${x.resolvedAt}` : 'Open') : '', 'Inspection ID': i.id}));
@@ -1356,7 +1447,8 @@ function demoInspections(assets, t) {
       return it; });
     const done = o.status !== 'draft';
     (a.inspections = a.inspections || []).push({id: `demo-insp-${slug(tag).toLowerCase()}-${date}`, date, inspector: o.by || 'J. Rivera (demo)', status: done ? 'complete' : 'draft', items, notes: o.notes || '',
-      signature: '', signedName: done ? (o.by || 'J. Rivera (demo)') : '', startedAt: stamp(date), completedAt: done ? stamp(date) : '', template: tplType(a.type), updatedAt: stamp(date)});
+      signature: '', signedName: done ? (o.by || 'J. Rivera (demo)') : '', startedAt: stamp(date), completedAt: done ? stamp(date) : '', template: tplType(a.type), updatedAt: stamp(date),
+      ...(done && !o.noProof ? {scanVerified: true, scanAt: new Date(date + 'T15:12:00').toISOString(), scanBy: o.by || 'J. Rivera (demo)', scanById: '', scanMethod: 'camera'} : proofFields(null))});
   };
   const P1 = 'demo-mob', P2 = 'demo-school';
   mkI('AHU-1', P1, addMonths(t, -4), {notes: 'Quarterly PM. All good.'});
@@ -1369,7 +1461,7 @@ function demoInspections(assets, t) {
   mkI('CT-1', P1, addMonths(t, -2));
   mkI('RTU-1', P1, addMonths(t, -4), {notes: 'Spring PM.'});
   mkI('EF-1', P1, inMonth(6), {na: [0]});
-  mkI('CHWP-1', P1, addMonths(t, -5));
+  mkI('CHWP-1', P1, addMonths(t, -5), {noProof: true}); // older record from before QR sign-off
   mkI('AHU-2', P1, t, {status: 'draft', answered: 6, notes: ''});
   [1, 2, 3].forEach(i => mkI(`RTU-${i}`, P2, inMonth(i), {by: 'A. Sample (demo)'}));
 }
@@ -2107,10 +2199,10 @@ async function renderAsset(pid, aid) {
   const partsCard = `<div class="card parts-card" id="partsCard"><div class="lbl">Filters &amp; belts</div>
     ${aParts.length ? aParts.map(pt => { const st = partStatus(pt), nd = partNextDue(pt); return `<div class="part-row"><div class="main">
       <div><b>${esc(pt.qty)} × ${esc(pt.size || '(size not set)')}</b> <span class="badge">${esc(pt.kind)}</span></div>
-      <div class="small muted">${esc(freqLabel(pt.freq))} · Last replaced ${esc(fmtDate(pt.lastReplaced) || '—')}</div>
+      <div class="small muted">${esc(freqLabel(pt.freq))} · Last replaced ${esc(fmtDate(pt.lastReplaced) || '—')} ${pt.lastReplaced ? proofBadge(pt.replacedProof, true) : ''}</div>
       <div class="small" style="margin-top:4px">Next due <b>${esc(fmtDate(nd) || '—')}</b></div><div style="margin-top:4px"><span class="pill pt-pill ${st.cls}">${esc(st.label)}</span></div>
       ${pt.notes ? `<div class="small muted">${esc(pt.notes)}</div>` : ''}</div>
-      <button class="btn sm" data-prep="${esc(pt.id)}" title="Mark replaced today">✓ Replaced</button></div>`; }).join('')
+      <button class="btn sm" data-prep="${esc(pt.id)}" title="Scan the unit's tag, then mark replaced today">${Proof.get(a) ? '✓ Replaced' : '📷 Replaced'}</button></div>`; }).join('')
       + `<a class="linkbtn" style="display:inline-flex;align-items:center" href="#/p/${encodeURIComponent(pid)}/parts">Parts due list &amp; email ›</a>`
     : '<p class="muted small" style="margin:4px 0">None set up. Tap <b>Edit details</b> to add filter sizes or belts and how often they’re replaced.</p>'}</div>`;
   view.innerHTML = `
@@ -2160,8 +2252,9 @@ async function renderAsset(pid, aid) {
     const b = e.target.closest('[data-prep]'); if (!b) return;
     const pt = aParts.find(x => x.id === b.dataset.prep); if (!pt) return;
     const nd = partNextDue({...pt, lastReplaced: today()});
-    if (!await confirmBox('Mark replaced today?', `${esc(pt.kind)} <b>${esc(pt.size || '')}</b> on ${esc(a.tag)} replaced ${esc(fmtDate(today()))}. Next due becomes <b>${esc(fmtDate(nd))}</b>.`, 'Mark replaced')) return;
-    const r = await markPartReplaced(aid, pt.id);
+    const proof = await requireScan(a, 'mark it replaced'); if (!proof) return;
+    if (!await confirmBox('Mark replaced today?', `${esc(pt.kind)} <b>${esc(pt.size || '')}</b> on ${esc(a.tag)} replaced ${esc(fmtDate(today()))}. Next due becomes <b>${esc(fmtDate(nd))}</b>.<br><span class="small">${proofBadge({scanVerified: true})} ${esc(a.tag)} tag scanned.</span>`, 'Mark replaced')) return;
+    const r = await markPartReplaced(aid, pt.id, proof);
     if (r) { toast(`Next due ${fmtDate(r.next)}`); route(); }
   };
   const bis = $('#bInspStart'); if (bis) bis.onclick = () => startInspection(pid, aid);
@@ -2400,7 +2493,7 @@ async function renderAssetForm(pid, aid, q) {
       <div class="field"><label>Last replaced</label><input type="date" data-k="lastReplaced" value="${esc(pt.lastReplaced)}"></div>
       <div class="field" data-due>${dueCell(pt, i)}</div>
     </div>
-    <div class="row" style="margin:0 0 10px"><button type="button" class="btn sm" data-rep-part="${i}">✓ Mark replaced today</button></div>
+    <div class="row" style="margin:0 0 10px"><button type="button" class="btn sm" data-rep-part="${i}">📷 Scan tag &amp; mark replaced today</button>${pt.replacedProof && pt.replacedProof.date === pt.lastReplaced ? proofBadge(pt.replacedProof, true) : ''}</div>
     <div class="field" style="margin:0"><label>Notes</label><input data-k="notes" value="${esc(pt.notes)}" placeholder="e.g. 4 in bank, pleated"></div>
   </div>`;
   const pl = $('#partsList');
@@ -2422,7 +2515,11 @@ async function renderAssetForm(pid, aid, q) {
     if (add) { parts.push({...normPart({kind: add.dataset.addPart}), _custom: false}); dirty = true; renderPartsEd(); const f = $(`.part-ed[data-i="${parts.length - 1}"] [data-k="size"]`, pl); if (f) f.focus(); return; }
     const rm = e.target.closest('[data-rm-part]'); if (rm) { parts.splice(+rm.dataset.rmPart, 1); dirty = true; renderPartsEd(); return; }
     const rp = e.target.closest('[data-rep-part]');
-    if (rp) { const i = +rp.dataset.repPart; parts[i].lastReplaced = today(); parts[i].dueManual = ''; dirty = true; refreshEd(i); toast(`Replaced today – next due ${fmtDate(partNextDue(parts[i]))}`); }
+    if (rp) { const i = +rp.dataset.repPart; const tg = normTag(($('#f_tag') || {}).value || a.tag);
+      if (!tg) { toast('Enter the tag first'); return; }
+      requireScan({id: a.id && normTag(a.tag) === tg ? a.id : '', tag: tg}, 'mark it replaced').then(proof => { if (!proof) return;
+        parts[i].lastReplaced = today(); parts[i].dueManual = ''; parts[i].replacedProof = {date: parts[i].lastReplaced, ...proofFields(proof)};
+        dirty = true; refreshEd(i); toast(`Replaced today (QR verified) – next due ${fmtDate(partNextDue(parts[i]))}`); }); }
   });
   $('#phGrid').onclick = e => {
     const r = e.target.closest('[data-rm]'); if (r) { removed.add(r.dataset.rm); dirty = true; renderPhotos(); }
@@ -2546,30 +2643,37 @@ async function renderAssetForm(pid, aid, q) {
 }
 
 /* ---------------- Scanner ---------------- */
-async function openScanner(pid, onResult) {
+async function openScanner(pid, onResult, opts = {}) {
   let scanner = null, fileScanner = null, finished = false;
-  const m = modal({title: onResult ? 'Scan tag' : 'Scan QR / barcode', body: `
+  const va = opts.verify; // verify mode: sign-off proof for this asset – no typing allowed
+  const m = modal({title: va ? `Scan ${va.tag} to ${opts.why || 'sign off'}` : onResult ? 'Scan tag' : 'Scan QR / barcode', body: `
+    ${va ? `<p class="notice qr-locked small" style="margin-top:0">🔒 Scan the QR tag on <b>${esc(va.tag)}</b>. This proves you were at the unit. Typing the tag doesn’t count.</p>` : ''}
     <div id="reader"></div>
     <p id="scanMsg" class="muted small" style="margin:8px 2px">Starting camera…</p>
     <div class="row" style="margin-top:4px"><label class="btn">${ICON.camera} Scan from photo<input type="file" accept="image/*" capture="environment" hidden id="scanFile"></label></div>
     <div id="readerFile" hidden></div>
-    <div class="sep"></div>
+    ${va ? (DEMO ? `<div class="sep"></div><button type="button" class="btn block demo-sim" id="scanSim">🧪 Simulate scan of ${esc(va.tag)} (demo only)</button>
+      <p class="muted small" style="margin:6px 2px 0">Demo mode only – in the real app the tag must be scanned with the camera.</p>` : '')
+    : `<div class="sep"></div>
     <form id="manualForm"><label class="lbl" for="manualTag">Or type the tag</label>
     <div style="display:flex;gap:8px"><input id="manualTag" class="tag-input" placeholder="e.g. VAV-2-14" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="go">
-    <button class="btn primary" style="flex:0 0 auto">Go</button></div></form>`,
-    onClose: () => stop()});
+    <button class="btn primary" style="flex:0 0 auto">Go</button></div></form>
+    ${onResult ? '' : '<p class="muted small" style="margin:6px 2px 0">Typed tags open the asset but don’t unlock sign-off – scan the QR tag for that.</p>'}`}`,
+    onClose: () => { stop(); if (!finished && opts.onCancel) opts.onCancel(); }});
+  m.el.id = va ? 'verifyScanDlg' : 'scanDlg';
   const msg = t => { const el = $('#scanMsg', m.el); if (el) el.innerHTML = t; };
   async function stop() {
     if (scanner) { const s = scanner; scanner = null; try { if (s.isScanning) await s.stop(); s.clear(); } catch (e) {} }
   }
-  async function finish(text) {
+  async function finish(text, method) {
     if (finished || !text) return; finished = true;
     if (navigator.vibrate) navigator.vibrate(80);
     await stop(); m.close();
-    if (onResult) onResult(text); else handleScan(text, pid);
+    if (onResult) onResult(text, method); else handleScan(text, pid, false, method);
   }
-  $('#manualForm', m.el).onsubmit = e => { e.preventDefault(); const v = $('#manualTag', m.el).value.trim(); if (v) finish(v); };
-  try { await loadScanner(); } catch (e) { msg('Scanner library failed to load. Type the tag below.'); return; }
+  const mf = $('#manualForm', m.el); if (mf) mf.onsubmit = e => { e.preventDefault(); const v = $('#manualTag', m.el).value.trim(); if (v) finish(v, 'typed'); };
+  const sim = $('#scanSim', m.el); if (sim && DEMO && va) sim.onclick = () => finish(va.tag, 'demo');
+  try { await loadScanner(); } catch (e) { msg(va ? 'Scanner library failed to load. Check your connection and try again.' : 'Scanner library failed to load. Type the tag below.'); return; }
   const F = window.Html5QrcodeSupportedFormats;
   const formats = F ? [F.QR_CODE, F.DATA_MATRIX, F.CODE_128, F.CODE_39, F.CODE_93, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.ITF, F.CODABAR, F.PDF_417, F.AZTEC].filter(x => x !== undefined) : undefined;
   const cfg = {formatsToSupport: formats, verbose: false, experimentalFeatures: {useBarCodeDetectorIfSupported: true}};
@@ -2580,12 +2684,12 @@ async function openScanner(pid, onResult) {
       await stop();
       fileScanner = fileScanner || new Html5Qrcode('readerFile', cfg);
       const text = await fileScanner.scanFile(file, false);
-      finish(text);
-    } catch (err) { msg('No QR code or barcode found in that photo. Try again closer and in focus, or type the tag.'); }
+      finish(text, 'photo');
+    } catch (err) { msg(`No QR code or barcode found in that photo. Try again closer and in focus${va ? '' : ', or type the tag'}.`); }
   };
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     $('#reader', m.el).hidden = true;
-    msg('Live camera scanning needs the app to be opened over <b>https://</b>. Use <b>Scan from photo</b> or type the tag.');
+    msg(`Live camera scanning needs the app to be opened over <b>https://</b>. Use <b>Scan from photo</b>${va ? '' : ' or type the tag'}.`);
     return;
   }
   try {
@@ -2593,21 +2697,25 @@ async function openScanner(pid, onResult) {
     await scanner.start({facingMode: 'environment'}, {
       fps: 12, aspectRatio: 1.333,
       qrbox: (w, h) => ({width: Math.max(50, Math.floor(w * 0.85)), height: Math.max(50, Math.floor(Math.min(w, h) * 0.6))}),
-    }, text => finish(text), () => {});
+    }, text => finish(text, 'camera'), () => {});
     if (finished || !m.el.open) return stop();
     msg('Point the camera at a QR code or barcode.');
   } catch (err) {
     console.warn('Camera start failed', err);
     const r = $('#reader', m.el); if (r) r.hidden = true; scanner = null;
-    msg('Camera unavailable (' + esc(String(err && (err.message || err)).slice(0, 120)) + '). Allow camera access, or use <b>Scan from photo</b> / type the tag.');
+    msg('Camera unavailable (' + esc(String(err && (err.message || err)).slice(0, 120)) + '). Allow camera access, or use <b>Scan from photo</b>' + (va ? '.' : ' / type the tag.'));
   }
 }
-async function handleScan(raw, pid, fromRoute) {
+async function handleScan(raw, pid, fromRoute, method) {
   const tag = normTag(extractTag(raw));
   if (!tag) return fromRoute ? go('/', true) : undefined;
   const matches = await Data.findByTag(tag);
   const projects = await Data.projects(); const pName = id => (projects.find(p => p.id === id) || {}).name || 'Unknown project';
-  const openA = a => go(`/p/${encodeURIComponent(a.projectId)}/a/${encodeURIComponent(a.id)}`, fromRoute);
+  const openA = a => {
+    const proof = fromRoute ? null : Proof.record(a, method); // a real scan of this tag = proof for this asset
+    go(`/p/${encodeURIComponent(a.projectId)}/a/${encodeURIComponent(a.id)}`, fromRoute);
+    if (proof) setTimeout(() => scanOffer(a), 250);
+  };
   const createIn = id => go(`/p/${encodeURIComponent(id)}/a/new?tag=${encodeURIComponent(tag)}&scanned=1`, fromRoute);
   if (pid && projects.find(p => p.id === pid)) {
     const local = matches.find(a => a.projectId === pid);
@@ -2624,6 +2732,21 @@ async function handleScan(raw, pid, fromRoute) {
   if (!projects.length) return modal({title: `Tag ${tag}`, body: '<p>No asset with this tag yet. Create a project first, then scan again to add it.</p>', actions: [{label: 'New project', cls: 'primary', onClick: () => projectDialog()}]});
   modal({title: `New tag ${tag}`, body: `<p>No asset with this tag yet. Add it to which project?</p><div class="menu">${projects.sort((a, b) => natCmp(b.updatedAt, a.updatedAt)).map(p => `<button class="btn" data-p="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>`,
     onOpen: d => d.addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) { d.close(); createIn(b.dataset.p); } })});
+}
+
+/** After a verified scan from the scan screen: offer the asset's due / in-progress inspection (sign-off already unlocked). */
+function scanOffer(a) {
+  const pid = a.projectId, dr = openDraft(a), st = inspDueStatus(a);
+  const dueParts = assetParts(a).filter(p => ['overdue', 'this'].includes(partStatus(p).key));
+  const inspDue = dr || ['overdue', 'this'].includes(st.key); // not 'never': avoids a pop-up on every scan while first tagging a site
+  if (!inspDue && !dueParts.length) { toast(`✓ ${a.tag} tag verified – sign-off unlocked`, 2600); return; }
+  const lines = [];
+  if (dr) lines.push(`Inspection in progress (${inspCounts(dr).answered}/${(dr.items || []).length} answered).`);
+  else if (inspDue) lines.push(`${st.label}.`);
+  if (dueParts.length) lines.push(`${dueParts.length} filter/belt item${dueParts.length === 1 ? '' : 's'} due – tap <b>✓ Replaced</b> on the asset once changed.`);
+  const m = modal({title: `✓ ${a.tag} tag verified`, body: `<p class="notice qr-unlocked small" style="margin-top:0">Sign-off is unlocked for <b>${esc(a.tag)}</b> for this session.</p>${lines.map(l => `<p>${l}</p>`).join('')}`,
+    actions: inspDue ? [{label: 'Not now'}, {label: dr ? '▶ Continue inspection' : '✓ Start inspection', cls: 'primary', onClick: () => startInspection(pid, a.id)}] : [{label: 'OK', cls: 'primary'}]});
+  m.el.id = 'scanOfferDlg';
 }
 
 /* ---------------- Labels ---------------- */
@@ -3140,6 +3263,7 @@ window.AssetTagger = {Data, DB, buildExport, planImport, parseImportFile, handle
   splitTags, fedList, normPanel, relIndex, upstreamPath, renameRefs, powerLine, typeSummary, applyFilter, FIELDS,
   addMonths, normPart, partNextDue, partStatus, partHits, collectParts, partTotals, partsContext, partsEmail, parseEmails, parseFreq, applyPartsImport, buildPartsXlsx, version: APP_VERSION,
   getTemplate, defaultTemplate, newInspection, inspCounts, inspResult, inspNextDue, inspDueStatus, inspFreqOf, inspBuckets, inspRows, inspText, INSP_DEFAULTS,
+  Proof, requireScan, proofFields, proofText, markPartReplaced,
   demo: DEMO, get dbName() { return DB_NAME; }, Cloud, seedDemo: () => seedDemo(), resetDemo: () => resetDemo()};
 if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', {scope: './'}).catch(e => console.warn('SW registration failed', e)));
