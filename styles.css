@@ -402,3 +402,20 @@ table.rp-tbl{border-collapse:collapse;width:100%;font-size:13px}
   .notice.qr-locked{background:#3a2a10;color:#ffd9a8;border-color:#6b4a1c}
   .notice.qr-unlocked{background:#123a24;color:#a8e6c0;border-color:#2c6b47}
 }
+/* v2.2 roles */
+.lock-note{display:inline-block;font-size:13px;color:var(--muted,#6b7785);background:rgba(107,119,133,.12);border-radius:8px;padding:3px 8px;margin:2px 0}
+.notice.role-note{border:1px solid rgba(21,101,192,.25)}
+.status-pick.ro button{cursor:default}
+.status-pick.ro button:not(.on){opacity:.55}
+.notes-card textarea{width:100%;min-height:64px}
+.note-list{margin-top:10px}
+.note-row{border-top:1px solid rgba(127,127,127,.2);padding:8px 0;position:relative}
+.note-meta{font-size:13px;color:var(--muted,#6b7785)}
+.note-text{white-space:pre-wrap;margin-top:2px}
+.note-del{font-size:13px;padding:0;min-height:0;margin-top:4px}
+.db-role{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700}
+.db-role select{min-height:32px;padding:2px 6px;font-size:14px;width:auto}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.demo-banner{flex-wrap:wrap}
+.demo-banner .db-btns{flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:480px){.demo-banner .db-txt{flex-basis:100%}.demo-banner .db-btns{margin-left:0;width:100%;justify-content:space-between}}

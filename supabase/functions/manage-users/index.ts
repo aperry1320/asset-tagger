@@ -1,7 +1,8 @@
 // Asset Tagger: invite / create / assign / delete users. Runs server-side with the service role key
 // (never shipped to the browser). Caller must be signed in; permissions are checked here:
 //   god   – any role, any site, delete users
-//   admin – may only add role 'user' to sites they administer
+//   admin – may only add Techs (DB role 'user') to sites they administer, and remove them again
+// (v2.2: the app shows role 'user' as "Tech").
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = {
@@ -40,6 +41,14 @@ Deno.serve(async (req) => {
     return error ? json({ error: error.message }, 400) : json({ ok: true });
   }
 
+  if (action === "unassign") {
+    const sid = String(body.site_id || ""), uid = String(body.user_id || "");
+    if (!sid || !uid) return json({ error: "Bad request" }, 400);
+    if (!(await adminsSite(sid))) return json({ error: "You don't manage that site" }, 403);
+    const { error } = await admin.from("site_members").delete().eq("site_id", sid).eq("user_id", uid);
+    return error ? json({ error: error.message }, 400) : json({ ok: true });
+  }
+
   if (action !== "invite") return json({ error: "Unknown action" }, 400);
   const email = String(body.email || "").trim().toLowerCase();
   const role = String(body.role || "user");
@@ -48,7 +57,7 @@ Deno.serve(async (req) => {
   const password = body.password ? String(body.password) : "";
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Enter a valid email" }, 400);
   if (!["god", "admin", "user"].includes(role)) return json({ error: "Bad role" }, 400);
-  if (!isGod && role !== "user") return json({ error: "Admins can only add Users" }, 403);
+  if (!isGod && role !== "user") return json({ error: "Admins can only add Techs" }, 403);
   if (!isGod && !site) return json({ error: "Choose one of your sites" }, 400);
   if (site && !(await adminsSite(site))) return json({ error: "You don't manage that site" }, 403);
   if (password && password.length < 8) return json({ error: "Temporary password must be at least 8 characters" }, 400);

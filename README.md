@@ -1,4 +1,4 @@
-# Asset Tagger (v2.1.0)
+# Asset Tagger (v2.2.0)
 
 **Showcase page:** https://aperry1320.github.io/asset-tagger/demo/ ·
 **Live demo with sample data:** https://aperry1320.github.io/asset-tagger/?demo=1
@@ -27,6 +27,24 @@ Plain static files, no build step. Since v2.0, sign-in, roles and team sync use 
   to `inspections` and `last_scan_verified, last_scan_at, last_scan_by, last_scan_by_id` to `parts` (filled by the
   existing trigger from `assets.data`; RLS unchanged). The offline queue syncs the proof as part of the asset record.
 
+## Roles & permissions (v2.2.0)
+
+| | **God** (owner) | **Admin** (site manager) | **Tech** (role value `user`) |
+|---|---|---|---|
+| Sites | Create, edit, delete any site | Edit details of their own sites (name, parts emails). No create/delete | View assigned sites |
+| Equipment (assets) | Add / edit / delete / duplicate / import, status, nameplate photos | View only | View only |
+| People | Invite anyone, set roles, assign Admins & Techs anywhere | Invite Techs, add/remove Techs on **their** sites | — |
+| Maintenance procedures | All-sites checklists (Settings), per-site & per-unit | Per-site checklist per equipment type (**this site only** – other sites keep theirs) and per-unit steps / interval / "only this unit's steps" | — |
+| Maintenance | Inspections, QR sign-off, filters/belts replaced, reopen/delete completed inspections | Same as God | Inspections, QR sign-off, filters/belts replaced, mark deficiencies resolved. Can't reopen/delete a completed inspection |
+| Equipment notes | Add; edit/delete anyone's | Add; delete own | Add; delete own |
+
+* **One permission map** (`PERMS` in `app.js`) drives every button: hidden or shown with a short 🔒 reason ("Status: God only").
+* **Enforced on the server too** (migration `20261201000002_role_permissions.sql`): asset insert/delete, site delete, all-sites templates and nameplate photos are God-only by RLS. A `BEFORE UPDATE` trigger (`private.guard_asset_write`) merges what a non-God user sent into the stored asset field by field: Admins can change only the per-unit procedure (`inspExtra`, `inspFreq`, `inspOwn`), Techs/Admins can change filter/belt *replaced* dates + scan proof, inspections and notes are merged by id (newest wins; Techs can't change completed inspections except resolving deficiencies), new notes are stamped with the writer's real name/id, and only the author or God can delete a note. Anything else is quietly put back to the server copy – the app shows "Some edits to AHU-1 need God – they were undone. Your maintenance and notes were saved.".
+* **Offline**: Techs' queued maintenance and notes still sync later; a stale copy can't wipe newer notes/inspections because of the id merge. Deletions travel as tombstones (`deletedIds`).
+* **Per-site procedures** live in the site record (`sites.data.inspTpl`): project menu → *📋 Maintenance procedures (this site)*.
+* **Demo**: `?demo=1` has a *View as God / Admin / Tech* switcher in the yellow banner.
+* Edge Function `manage-users` v4: Admins can only create Techs; new `unassign` action removes a Tech from an Admin's site.
+
 ## Accounts, roles & team sync (v2.0.0)
 
 Backend: **Supabase** project `asset-tagger` (ref `xqbptmdhppabqdoyhpdh`, region us-east-1, Free plan).
@@ -34,15 +52,15 @@ The browser only contains the *publishable* key (public by design – Row Level 
 
 | Role | Can do |
 |---|---|
-| **God** (setup) | Everything: create/delete sites, invite people, set roles, assign Admins and Users to any site, import data, edit checklist templates. |
-| **Admin** (site manager) | Full edit of the sites they're assigned to as Admin (incl. deleting assets / the site), add/remove Users on those sites, invite new Users, import data into their sites, edit checklist templates. Can't see other sites, create sites, or change roles. |
-| **User** | See and edit assets, filters & belts, photos and inspections on assigned sites only. No site deletion, no asset deletion, no people management. |
+| **God** (setup) | Everything – see the v2.2 table above. |
+| **Admin** (site manager) | Their assigned sites: add/remove Techs, maintenance procedures, maintenance and notes (v2.2: no longer edits/deletes equipment). |
+| **Tech** (stored as `user`) | Their assigned sites: maintenance + notes (v2.2). |
 
 * **Sign in**: email + password (supabase-js vendored at `vendor/supabase.js`, cached offline). *Forgot password* emails a reset link. There is no sign-up button; any account that somehow self-registers gets role User with **no sites** = sees nothing.
 * **Inviting**: God → *Users & roles*, Admin → *Team*. Enter email (+ optional name, role, site). Leave the password blank to send an invite email (they choose a password), or type a temporary password to create the account without email. Implemented by the Edge Function `manage-users` (`supabase/functions/manage-users`), which checks the caller's role server-side.
 * **Sync**: IndexedDB is still the working copy (per signed-in account), so everything works with no signal. Each local change goes into an outbox and is pushed when online (on change, on reconnect, every 2 min, when the app comes to the foreground), then everything the account can see is pulled. **Conflicts: last write wins per record** (a whole asset including its parts and inspections). Changes rejected by the server (no permission) are dropped and the server copy is restored. The top-right avatar shows sync status (✓ synced · ↑n pending · ⏸ offline · ! problem).
 * **Photos** go to the private Storage bucket `photos` at `<site>/<asset>/<photo>`; access follows the site assignment.
-* **Import my existing data** (God/Admin, Settings or account menu): pick a v1 backup `.json`, or on the same phone/browser use the old version's data directly; choose the target site per project (God can also create a new site). IDs are kept, so re-importing the same backup doesn't duplicate.
+* **Import my existing data** (God only since v2.2, Settings or account menu): pick a v1 backup `.json`, or on the same phone/browser use the old version's data directly; choose the target site per project (God can also create a new site). IDs are kept, so re-importing the same backup doesn't duplicate.
 * **Old single-device mode**: the pre-v2 local data is never touched or deleted. `?local=1` opens the old no-account mode on that data (used by the regression tests).
 * **Demo** (`?demo=1`) stays 100% local: no login, sample data, nothing uploaded.
 * Sign out clears this device's cached copy (warns if changes haven't synced yet).
@@ -51,11 +69,11 @@ The browser only contains the *publishable* key (public by design – Row Level 
 `profiles` (id → auth.users, email, full_name, role god|admin|user) · `sites` (= projects; `data` jsonb holds the app's project object) · `site_admins`, `site_members` (assignments) · `assets` (`site_id`, tag, type, `data` jsonb = the full app asset incl. `parts[]`, `inspections[]`) · `parts`, `inspections`, `inspection_items` (query/report copies kept in sync by trigger from `assets.data`; read-only for clients) · `checklist_templates` (type → template) · `photos` (metadata; files in Storage). RLS is on for every table, using `private.*` security-definer helpers (`is_god`, `can_admin_site`, `can_access_site`) in a schema that is not exposed through the API. A trigger stops anyone but God from changing roles.
 
 ### Limitations (v2.0)
-* Last-write-wins, no field-level merge or edit history.
+* Last-write-wins per record for God; for Admins/Techs the server merges field by field (v2.2). Merges use each change's `updatedAt`, so a phone with a badly wrong clock can lose a tie.
 * Every sync pulls all visible records (fine for hundreds/low thousands of assets; would need incremental sync for much more).
 * Supabase Free plan: built-in email is rate-limited (a few emails per hour) – use temporary passwords when adding many people at once, or add your own SMTP in the dashboard. Free projects pause after ~1 week with no activity (restore from the dashboard).
 * Admins can see the list of all non-God accounts (name/email) so they can add existing people to their sites.
-* Checklist templates are shared by everyone (one set for the whole company).
+* All-sites checklist templates are shared by everyone and edited by God; Admins override per site (v2.2).
 
 ## Demo mode & showcase (v1.4.0, expanded)
 - `/demo/` is a static showcase / landing page (no JavaScript). It lists every built-in equipment type (with typical service life and the default inspection checklist) and the deliverables you can hand a customer: QR labels, a full asset registry, age and replacement planning, filter and belt parts lists, system and power mapping, inspections, role-based access, and Excel export. The app's service worker deliberately passes `/demo/` requests to the network,

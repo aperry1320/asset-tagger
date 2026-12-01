@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -11,6 +11,47 @@ let DB_NAME = DEMO ? 'asset-tagger-demo' : 'asset-tagger';
 let LS_PREFIX = DEMO ? 'demo:' : '';
 let CLOUD_ON = false; // true once signed in (never in demo mode)
 const LSK = k => LS_PREFIX + k;
+/* ---------------- Roles & permissions (v2.2) ----------------
+   ONE map – change who can do what here. Roles: god; admin (only on sites they manage, else Tech there);
+   user = "Tech" (only sites they're assigned). The database enforces the same rules (migration
+   20261201000002_role_permissions.sql) – if you loosen a rule here, change it there too. */
+const PERMS = {
+  'site.create':     ['god'],
+  'site.edit':       ['god', 'admin'],          // site name / client / address / parts-list emails
+  'site.delete':     ['god'],
+  'asset.create':    ['god'],                   // add equipment (incl. from a scan or import)
+  'asset.edit':      ['god'],                   // nameplate, location, fed-from / power, filters & belts setup, life, notes field
+  'asset.delete':    ['god'],
+  'asset.status':    ['god'],
+  'asset.photos':    ['god'],                   // nameplate photos
+  'asset.import':    ['god'],
+  'proc.edit':       ['god', 'admin'],          // maintenance procedures: per-unit checklist & interval, this site's type checklists
+  'proc.global':     ['god'],                   // default checklists for every site (Settings)
+  'team.manage':     ['god', 'admin'],          // assign / remove Techs on their sites
+  'users.manage':    ['god'],                   // roles, any account
+  'maint.do':        ['god', 'admin', 'user'],  // run inspections, QR sign-off, mark filters / belts replaced
+  'insp.reopen':     ['god', 'admin'],
+  'insp.deleteDone': ['god', 'admin'],
+  'notes.add':       ['god', 'admin', 'user'],
+  'notes.manageAll': ['god'],                   // edit / delete anyone's note (authors can delete their own)
+};
+const ROLE_NAME = {god: 'God', admin: 'Admin', user: 'Tech'};
+const DEMO_ROLES = ['god', 'admin', 'user'];
+function demoRole() { const r = localStorage.getItem(LSK('at-demo-role')); return DEMO_ROLES.includes(r) ? r : 'god'; }
+/** The caller's role on one site (pid), or overall when pid is omitted. null = no access. */
+function siteRole(pid) {
+  if (DEMO) return demoRole();
+  if (!CLOUD_ON) return 'god'; // single-device local mode: you own everything
+  const r = Cloud.role();
+  if (r === 'god') return 'god';
+  if (pid == null) return r === 'admin' ? 'admin' : 'user';
+  if (r === 'admin' && Cloud.adminSites.has(pid)) return 'admin';
+  if (Cloud.memberSites.has(pid) || Cloud.adminSites.has(pid)) return 'user';
+  return null;
+}
+const can = (perm, pid) => { const r = siteRole(pid); return !!r && (PERMS[perm] || []).includes(r); };
+const whoCan = perm => (PERMS[perm] || []).map(r => ROLE_NAME[r]).join(' or ');
+const lockNote = (perm, what) => `<span class="lock-note">🔒 ${esc(what)}: ${esc(whoCan(perm))} only</span>`;
 const TYPES = ['AHU','RTU','Chiller','Boiler','Pump','VAV','FCU','Exhaust Fan','Cooling Tower','Heat Exchanger','VRF Unit','Other'];
 const STATUSES = ['Not started','Installed','Started up','Commissioned','Issue'];
 const STATUS_CLASS = {'Not started':'s-none','Installed':'s-inst','Started up':'s-start','Commissioned':'s-cx','Issue':'s-issue'};
@@ -841,15 +882,20 @@ function loadTplStore() { try { return JSON.parse(localStorage.getItem(LSK('at-i
 function saveTplStore(s) { localStorage.setItem(LSK('at-insp-tpl'), JSON.stringify(s)); if (CLOUD_ON) Cloud.trackTpl(); }
 const tplType = type => INSP_DEFAULTS[type] ? type : 'Other';
 function defaultTemplate(type) { const d = INSP_DEFAULTS[tplType(type)]; return {freq: d.freq, items: d.items.map((x, i) => normItem({...x, id: `d-${slug(tplType(type)).toLowerCase()}-${i}`}))}; }
-function getTemplate(type) {
-  const t = tplType(type), s = loadTplStore()[t];
+/* Per-site checklists (Admins edit their own sites' versions; stored on the site record as inspTpl). */
+let SITE_TPL = {};
+async function loadSiteTpl() { try { SITE_TPL = Object.fromEntries((await Data.projects()).map(p => [p.id, p.inspTpl || {}])); } catch (e) {} }
+function getTemplate(type, pid) {
+  const t = tplType(type), site = pid && SITE_TPL[pid] && SITE_TPL[pid][t];
+  if (site && Array.isArray(site.items)) return {freq: Number.isFinite(+site.freq) ? +site.freq : INSP_DEFAULTS[t].freq, items: site.items.map(x => normItem(x)).filter(x => x.text), custom: true, site: true};
+  const s = loadTplStore()[t];
   if (s && Array.isArray(s.items)) return {freq: Number.isFinite(+s.freq) ? +s.freq : INSP_DEFAULTS[t].freq, items: s.items.map(x => normItem(x)).filter(x => x.text), custom: true};
   return defaultTemplate(t);
 }
 const inspList = a => (Array.isArray(a && a.inspections) ? a.inspections : []).slice().sort((x, y) => natCmp(y.date, x.date) || natCmp(y.startedAt, x.startedAt));
 const assetExtra = a => (Array.isArray(a && a.inspExtra) ? a.inspExtra : []).map(x => normItem(x)).filter(x => x.text);
 /** Months between inspections for this asset: per-asset override, else the type template's default. 0 = not scheduled. */
-function inspFreqOf(a) { const v = a && a.inspFreq; if (v !== undefined && v !== null && v !== '' && isFinite(+v)) return Math.max(0, Math.round(+v)); return getTemplate(a && a.type).freq; }
+function inspFreqOf(a) { const v = a && a.inspFreq; if (v !== undefined && v !== null && v !== '' && isFinite(+v)) return Math.max(0, Math.round(+v)); return getTemplate(a && a.type, a && a.projectId).freq; }
 function inspCounts(insp) {
   const items = insp.items || [], c = {total: items.length, done: 0, na: 0, fail: 0, open: 0, reqTotal: 0, reqLeft: [], failNoNote: []};
   items.forEach(it => {
@@ -880,8 +926,8 @@ function inspDueStatus(a, t = today()) {
   return {key: 'ok', label: 'Inspection scheduled', cls: 'pt-ok'};
 }
 function newInspection(a) {
-  const tpl = getTemplate(a.type);
-  const items = [...tpl.items.map(x => normItem({...x, id: uid()}, true)), ...assetExtra(a).map(x => normItem({...x, id: uid(), extra: 'asset'}, true))];
+  const tpl = getTemplate(a.type, a.projectId);
+  const items = [...(a.inspOwn ? [] : tpl.items).map(x => normItem({...x, id: uid()}, true)), ...assetExtra(a).map(x => normItem({...x, id: uid(), extra: 'asset'}, true))];
   return {id: uid(), date: today(), inspector: localStorage.getItem(LSK('at-inspector')) || '', status: 'draft', items, notes: '', signature: '', startedAt: nowISO(), completedAt: '', template: tplType(a.type)};
 }
 async function saveInspection(aid, insp) {
@@ -893,9 +939,11 @@ async function saveInspection(aid, insp) {
 }
 async function deleteInspection(aid, iid) {
   const a = await Data.asset(aid); if (!a) return;
-  a.inspections = (a.inspections || []).filter(x => x.id !== iid); await Data.saveAsset(a);
+  a.inspections = (a.inspections || []).filter(x => x.id !== iid); tombstone(a, iid); await Data.saveAsset(a);
   const ph = await inspPhotos(aid, iid); if (ph.length) await DB.del('photos', ...ph.map(p => p.id));
 }
+/** Deleted inspection / note ids travel with the record so a sync from another phone can't bring them back. */
+function tombstone(a, id) { const t = Array.isArray(a.deletedIds) ? a.deletedIds : []; if (!t.includes(id)) t.push(id); a.deletedIds = t.slice(-500); }
 const inspPhotos = async (aid, iid) => (await DB.by('photos', 'assetId', aid)).filter(p => p.inspId && (!iid || p.inspId === iid)).sort((a, b) => natCmp(a.createdAt, b.createdAt));
 /** Short status line for lists: "Inspected Sep 12, 2026 · Passed" */
 function inspLine(a) {
@@ -918,7 +966,7 @@ const inspHref = (pid, aid, iid, sub = '') => `#${inspBase(pid, aid)}/i/${encode
 /** Asset detail card: last result, next due, start / continue, history. */
 function inspCardHtml(pid, a) {
   const list = inspList(a), last = lastComplete(a), draft = openDraft(a), f = inspFreqOf(a), st = inspDueStatus(a), nd = inspNextDue(a), open = openDeficiencies(a);
-  const tpl = getTemplate(a.type), nItems = tpl.items.length + assetExtra(a).length;
+  const tpl = getTemplate(a.type, a.projectId), nItems = (a.inspOwn ? 0 : tpl.items.length) + assetExtra(a).length;
   const hist = list.map(i => { const c = inspCounts(i);
     return `<a class="ih-row" href="${inspHref(pid, a.id, i.id)}"><div class="main">
       <div><b>${esc(fmtDate(i.date))}</b> ${inspResultPill(i)}${i.status === 'complete' ? ' ' + proofBadge(i, true) : ''}</div>
@@ -929,11 +977,11 @@ function inspCardHtml(pid, a) {
       <div><div class="life-l">Next due</div><div class="is-v">${nd ? esc(fmtDate(nd)) : f ? 'Now' : '—'}</div><div><span class="pill pt-pill ${st.cls}">${esc(st.key === 'ok' ? 'Scheduled' : st.label.replace('Inspection ', '').replace(/^./, c => c.toUpperCase()))}</span></div></div>
     </div>
     ${open ? `<div class="notice warn small" style="margin:10px 0 0"><b>${defic(open)} open</b> from past inspections – open the inspection to see notes / mark resolved.</div>` : ''}
-    <p class="small muted" style="margin:10px 0 0">${esc(inspFreqLabel(f))}${a.inspFreq === undefined || a.inspFreq === '' ? ' (type default)' : ''} · ${nItems} checklist item${nItems === 1 ? '' : 's'} (${esc(tplType(a.type))}${assetExtra(a).length ? ` + ${assetExtra(a).length} for this unit` : ''})</p>
-    <div class="row" style="margin:10px 0 0">${draft
+    <p class="small muted" style="margin:10px 0 0">${esc(inspFreqLabel(f))}${a.inspFreq === undefined || a.inspFreq === '' ? ' (type default)' : ''} · ${nItems} checklist item${nItems === 1 ? '' : 's'} (${a.inspOwn ? 'this unit’s own procedure' : esc(tplType(a.type)) + (tpl.site ? ' – site version' : '')}${!a.inspOwn && assetExtra(a).length ? ` + ${assetExtra(a).length} for this unit` : ''})</p>
+    <div class="row" style="margin:10px 0 0">${!can('maint.do', pid) ? '' : draft
       ? `<a class="btn primary" id="bInspGo" href="${inspHref(pid, a.id, draft.id)}">▶ Continue inspection (${inspCounts(draft).answered}/${draft.items.length})</a>`
       : `<button class="btn primary" id="bInspStart">✓ Start inspection</button>`}
-      <button class="btn sm" id="bInspSetup">Checklist &amp; schedule</button></div>
+      ${can('proc.edit', pid) ? '<button class="btn sm" id="bInspSetup">📋 Procedure &amp; schedule</button>' : lockNote('proc.edit', 'Procedure edits')}</div>
     ${hist ? `<div class="lbl" style="margin-top:14px">History (${list.length})</div><div class="ih-list">${hist}</div>` : ''}
   </div>`;
 }
@@ -978,22 +1026,27 @@ const freqOptions = (sel, withDefault, defFreq) => (withDefault ? `<option value
   `<option value="0" ${String(sel) === '0' ? 'selected' : ''}>No schedule</option>` +
   (sel !== '' && +sel && !INSP_FREQS.some(f => f[0] === +sel) ? `<option value="${esc(sel)}" selected>Every ${esc(sel)} months</option>` : '');
 function inspSetupDialog(pid, a) {
-  const tpl = getTemplate(a.type), extra = assetExtra(a).map(x => ({...x}));
+  if (!can('proc.edit', pid)) { toast(`Only ${whoCan('proc.edit')} can change maintenance procedures`); return; }
+  const tpl = getTemplate(a.type, pid), extra = assetExtra(a).map(x => ({...x}));
+  const tplHref = can('proc.global') && !tpl.site ? `#/settings/checklists/${encodeURIComponent(tplType(a.type))}` : `#/settings/checklists/${encodeURIComponent(tplType(a.type))}?site=${encodeURIComponent(pid)}`;
   const sel = a.inspFreq === undefined || a.inspFreq === null ? '' : String(a.inspFreq);
-  const m = modal({title: `${a.tag} – checklist & schedule`, body: `
+  const m = modal({title: `${a.tag} – maintenance procedure`, body: `
     <div class="field"><label for="isFreq">Inspect every</label><select id="isFreq">${freqOptions(sel, true, tpl.freq)}</select>
       <p class="muted small" style="margin:6px 0 0">Next due = last completed inspection + this interval.</p></div>
     <details class="filters"><summary>${esc(tplType(a.type))} checklist (${tpl.items.length} items${tpl.custom ? ', customized' : ''})</summary>
       <ol class="tpl-peek">${tpl.items.map(x => `<li>${esc(x.text)}${x.required ? '' : ' <span class="muted">(optional)</span>'}${x.reading ? ` <span class="badge">${esc(x.unit || 'reading')}</span>` : ''}</li>`).join('')}</ol>
-      <p class="muted small">Edit the ${esc(tplType(a.type))} checklist for all units in <a data-close href="#/settings/checklists/${encodeURIComponent(tplType(a.type))}">Settings → Inspection checklists</a>.</p></details>
-    <div class="lbl" style="margin-top:12px">Extra items for this unit only</div>
+      <p class="muted small">Edit the ${esc(tplType(a.type))} checklist for every ${esc(tplType(a.type))} on this site in <a data-close href="${tplHref}">${tpl.site ? 'this site’s procedures' : can('proc.global') ? 'Settings → Inspection checklists' : 'this site’s procedures'}</a>.</p></details>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="isOwn" ${a.inspOwn ? 'checked' : ''}> Use only this unit’s own steps (skip the ${esc(tplType(a.type))} checklist)</label>
+    <div class="lbl" style="margin-top:12px">Steps for this unit only</div>
     <div id="isExtra"></div>
     <button type="button" class="btn sm" id="isAdd">+ Add item</button>`,
     actions: [{label: 'Cancel'}, {label: 'Save', cls: 'primary', onClick: async d => {
       const cur = await Data.asset(a.id); if (!cur) return;
       cur.inspFreq = $('#isFreq', d).value;
       cur.inspExtra = extra.map(x => normItem(x)).filter(x => x.text);
-      await Data.saveAsset(cur); toast('Checklist saved'); route();
+      cur.inspOwn = $('#isOwn', d).checked;
+      if (cur.inspOwn && !cur.inspExtra.length) { toast('Add at least one step, or untick “Use only this unit’s own steps”'); return false; }
+      await Data.saveAsset(cur); toast('Procedure saved'); route();
     }}]});
   const ed = itemsEditor($('#isExtra', m.el), extra);
   $('#isAdd', m.el).onclick = () => ed.add();
@@ -1256,8 +1309,9 @@ async function renderInspView(p, a, insp) {
     const m = modal({title: 'Inspection', body: `<div class="menu">
       <button class="btn" data-m="report">🖨️ Printable report / PDF</button>
       <button class="btn" data-m="share">✉️ Share / email summary</button>
-      <button class="btn" data-m="reopen">✏️ Reopen to edit</button>
-      <button class="btn danger" data-m="del">🗑️ Delete inspection</button></div>`});
+      ${can('insp.reopen', p.id) ? '<button class="btn" data-m="reopen">✏️ Reopen to edit</button>' : ''}
+      ${can('insp.deleteDone', p.id) ? '<button class="btn danger" data-m="del">🗑️ Delete inspection</button>' : ''}
+      ${can('insp.reopen', p.id) ? '' : `<p class="small muted" style="margin:4px 2px 0">${lockNote('insp.reopen', 'Reopen / delete a completed inspection')}</p>`}</div>`});
     m.el.addEventListener('click', async e => {
       const b = e.target.closest('[data-m]'); if (!b) return; m.close();
       const k = b.dataset.m;
@@ -1372,40 +1426,49 @@ async function renderInspections(pid) {
   view.onclick = e => { const s = e.target.closest('[data-start]'); if (s) startInspection(pid, s.dataset.start); };
 }
 /* ---- Settings: checklist templates ---- */
-async function renderChecklists() {
-  setChrome('Inspection checklists', '/settings');
-  const st = loadTplStore();
-  view.innerHTML = `<p class="small muted">Default task list used when you tap <b>Start inspection</b> on an asset of each type. Changes apply to new inspections (completed ones keep their own copy).</p>
-    <div class="list">${INSP_TYPES.map(t => { const tp = getTemplate(t), req = tp.items.filter(x => x.required).length;
-      return `<a class="item" href="#/settings/checklists/${encodeURIComponent(t)}"><div class="main"><div class="t">${esc(t)}</div>
+async function renderChecklists(site) {
+  const sp = site ? await Data.project(site) : null; if (site && !sp) return go('/', true);
+  const qs = site ? `?site=${encodeURIComponent(site)}` : '';
+  setChrome(site ? 'Maintenance procedures' : 'Inspection checklists', site ? `/p/${encodeURIComponent(site)}` : '/settings');
+  const st = site ? (sp.inspTpl || {}) : loadTplStore(), gst = loadTplStore();
+  view.innerHTML = `${site ? `<div class="notice small" style="margin-top:0"><b>${esc(sp.name)}</b> – checklists used for this site only. Other sites keep their own. Per-unit steps are set on each asset (📋 Procedure &amp; schedule).</div>` : ''}
+    <p class="small muted">Task list used when you tap <b>Start inspection</b> on an asset of each type. Changes apply to new inspections (completed ones keep their own copy).</p>
+    <div class="list" id="tplList">${INSP_TYPES.map(t => { const tp = getTemplate(t, site), req = tp.items.filter(x => x.required).length;
+      return `<a class="item" href="#/settings/checklists/${encodeURIComponent(t)}${qs}"><div class="main"><div class="t">${esc(t)}</div>
         <div class="sub">${tp.items.length} items · ${req} required · ${esc(inspFreqLabel(tp.freq))}</div></div>
-        <div class="right">${st[t] ? '<span class="badge">Customized</span>' : '<span class="badge opt-b">Default</span>'}</div><span class="chev">›</span></a>`; }).join('')}</div>`;
+        <div class="right">${st[t] ? `<span class="badge">${site ? 'This site' : 'Customized'}</span>` : site && gst[t] ? '<span class="badge opt-b">All-sites version</span>' : '<span class="badge opt-b">Default</span>'}</div><span class="chev">›</span></a>`; }).join('')}</div>`;
 }
-async function renderChecklistEdit(type) {
-  if (!INSP_DEFAULTS[type]) return go('/settings/checklists', true);
-  setChrome(`${type} checklist`, '/settings/checklists');
-  const tp = getTemplate(type), items = tp.items.map(x => ({...x}));
+async function renderChecklistEdit(type, site) {
+  const sp = site ? await Data.project(site) : null; if (site && !sp) return go('/', true);
+  const qs = site ? `?site=${encodeURIComponent(site)}` : '';
+  if (!INSP_DEFAULTS[type]) return go('/settings/checklists' + qs, true);
+  setChrome(`${type} checklist`, '/settings/checklists' + qs);
+  const tp = getTemplate(type, site), items = tp.items.map(x => ({...x}));
   let dirty = false;
   view.innerHTML = `
+    ${site ? `<div class="notice small" style="margin-top:0">Editing the <b>${esc(type)}</b> procedure for <b>${esc(sp.name)}</b> only.</div>` : ''}
     <div class="card"><div class="field" style="margin:0"><label for="tFreq">Default inspection interval for ${esc(type)}</label><select id="tFreq">${freqOptions(String(tp.freq), false)}</select></div></div>
     <div class="card"><div class="lbl">Checklist items</div>
       <p class="muted small" style="margin:0 0 10px"><b>Required</b> items must be Done, N/A or failed with a note before an inspection can be completed. Tick <b>Reading</b> to ask for a value (amps, temps, pressure).</p>
       <div id="tItems"></div><button type="button" class="btn sm" id="tAdd">+ Add item</button></div>
-    <div class="row"><button class="btn danger sm" id="tReset">Reset to default</button></div>`;
+    <div class="row"><button class="btn danger sm" id="tReset">${site ? 'Use the all-sites version' : 'Reset to default'}</button></div>`;
   const ed = itemsEditor($('#tItems'), items, () => { dirty = true; });
   $('#tFreq').onchange = () => { dirty = true; };
   $('#tAdd').onclick = () => ed.add();
   setBottomBar(`<button class="btn" id="tCancel">Cancel</button><button class="btn primary" id="tSave">Save checklist</button>`);
-  $('#tCancel').onclick = async () => { if (!dirty || await confirmBox('Discard changes?', 'Your edits to this checklist will be lost.', 'Discard', true)) go('/settings/checklists'); };
-  $('#tSave').onclick = () => {
+  $('#tCancel').onclick = async () => { if (!dirty || await confirmBox('Discard changes?', 'Your edits to this checklist will be lost.', 'Discard', true)) go('/settings/checklists' + qs); };
+  const saveSite = async fn => { const cur = await Data.project(site); cur.inspTpl = {...(cur.inspTpl || {})}; fn(cur.inspTpl); await Data.saveProject(cur); await loadSiteTpl(); };
+  $('#tSave').onclick = async () => {
     const clean = items.map(x => normItem(x)).filter(x => x.text);
     if (!clean.length) { toast('Add at least one item'); return; }
-    const s = loadTplStore(); s[type] = {freq: +$('#tFreq').value, items: clean, updatedAt: nowISO()}; saveTplStore(s);
-    toast(`${type} checklist saved`); go('/settings/checklists');
+    const rec = {freq: +$('#tFreq').value, items: clean, updatedAt: nowISO()};
+    if (site) await saveSite(t => { t[type] = rec; }); else { const s = loadTplStore(); s[type] = rec; saveTplStore(s); }
+    toast(`${type} checklist saved${site ? ' for ' + sp.name : ''}`); go('/settings/checklists' + qs);
   };
   $('#tReset').onclick = async () => {
-    if (!await confirmBox('Reset to default?', `Replaces the ${esc(type)} checklist with the built-in default list.`, 'Reset', true)) return;
-    const s = loadTplStore(); delete s[type]; saveTplStore(s); toast('Reset to default'); route();
+    if (!await confirmBox(site ? 'Use the all-sites version?' : 'Reset to default?', site ? `Removes this site’s own ${esc(type)} checklist.` : `Replaces the ${esc(type)} checklist with the built-in default list.`, 'Reset', true)) return;
+    if (site) await saveSite(t => { delete t[type]; }); else { const s = loadTplStore(); delete s[type]; saveTplStore(s); }
+    toast('Reset'); route();
   };
 }
 /* ---- Export rows ---- */
@@ -1474,17 +1537,17 @@ const SB_URL = 'https://xqbptmdhppabqdoyhpdh.supabase.co';
 const SB_KEY = 'sb_publishable_C7SrxDyP2qTDWDrwPaA-5w_YFRfr3XT'; // publishable (public) key – safe in the client; RLS protects data
 const APP_URL = 'https://aperry1320.github.io/asset-tagger/';
 const AUTH_HASH = /access_token=|error_description=|error_code=/.test(location.hash) ? location.hash : '';
-const ROLE_LABEL = {god: 'God (setup)', admin: 'Admin (site manager)', user: 'User'};
+const ROLE_LABEL = {god: 'God (setup)', admin: 'Admin (site manager)', user: 'Tech'}; // DB value 'user' = Tech
 const Cloud = {
   sb: null, session: null, me: null, adminSites: new Set(), memberSites: new Set(), online: navigator.onLine,
-  syncing: false, lastSync: localStorage.getItem('at-cloud-last') || '', lastError: '', _timer: null, rejected: 0,
+  syncing: false, lastSync: localStorage.getItem('at-cloud-last') || '', lastError: '', _timer: null, rejected: 0, adjusted: new Set(),
   get on() { return CLOUD_ON; },
   role() { return this.me ? this.me.role : 'user'; },
   isGod() { return this.role() === 'god'; },
   isAdmin() { return ['god', 'admin'].includes(this.role()); },
-  canAdminSite(pid) { return !CLOUD_ON || this.isGod() || (this.role() === 'admin' && this.adminSites.has(pid)); },
-  canCreateSite() { return !CLOUD_ON || this.isGod(); },
-  canEditTemplates() { return !CLOUD_ON || this.isAdmin(); },
+  canAdminSite(pid) { return can('team.manage', pid); },
+  canCreateSite() { return can('site.create'); },
+  canEditTemplates() { return can('proc.global'); },
   /* ---- outbox ---- */
   _ob: null,
   outbox() { if (!this._ob) { try { this._ob = JSON.parse(localStorage.getItem(LSK('at-outbox')) || '{}'); } catch (e) { this._ob = {}; } } return this._ob; },
@@ -1551,7 +1614,8 @@ const Cloud = {
       this.lastError = e.message || String(e); console.warn('Sync failed', e);
     } finally { this.syncing = false; updateSyncBadge(); }
     if (changed) refreshIfSafe();
-    if (this.rejected) { toast(`${this.rejected} change(s) were not allowed for your account and were skipped`, 4000); this.rejected = 0; }
+    if (this.rejected) { toast(`${this.rejected} change(s) were not allowed for your role (${ROLE_NAME[siteRole()] || 'no access'}) and were undone`, 4500); this.rejected = 0; }
+    if (this.adjusted.size) { toast(`Some edits to ${[...this.adjusted].slice(0, 3).join(', ')} need ${whoCan('asset.edit')} – they were undone. Your maintenance and notes were saved.`, 5000); this.adjusted.clear(); }
   },
   isNetErr(e) { return !e || /fetch|network|Failed to fetch|timeout|NetworkError|Load failed/i.test(e.message || String(e)) && !e.code; },
   async push() {
@@ -1587,9 +1651,20 @@ const Cloud = {
     }
     if (e.op === 'put') {
       const o = await DB.get(e.s, e.id); if (!o) return null;
-      if (e.s === 'projects') { const {error} = await sb.from('sites').upsert({id: o.id, name: o.name || '', data: o}); return error; }
+      // Only God may create rows; everyone else updates the existing row (an upsert would fail the insert rule).
+      const denied = {code: '42501', message: 'Not allowed for your role'};
+      if (e.s === 'projects') {
+        const row = {id: o.id, name: o.name || '', data: o};
+        if (can('site.create')) { const {error} = await sb.from('sites').upsert(row); return error; }
+        const {data, error} = await sb.from('sites').update(row).eq('id', o.id).select('id'); return error || (data && data.length ? null : denied);
+      }
       if (e.s === 'assets') {
-        const {error} = await sb.from('assets').upsert({id: o.id, site_id: o.projectId, tag: o.tag || '', type: o.type || '', data: o}); return error;
+        const row = {id: o.id, site_id: o.projectId, tag: o.tag || '', type: o.type || '', data: o};
+        if (can('asset.create', o.projectId)) { const {error} = await sb.from('assets').upsert(row); return error; }
+        const {data, error} = await sb.from('assets').update(row).eq('id', o.id).select('data'); if (error) return error;
+        if (!data || !data.length) return denied;
+        if (coreSig(data[0].data, o.projectId) !== coreSig(o, o.projectId)) this.adjusted.add(o.tag || 'an asset'); // server kept its copy of fields this role can't edit
+        return null;
       }
       if (e.s === 'photos') {
         const a = await DB.get('assets', o.assetId); if (!a) return null;
@@ -1671,6 +1746,14 @@ const Cloud = {
     return data;
   },
 };
+/** Fingerprint of the fields this role can't edit on an asset – used to tell the user when the server undid some. */
+function coreSig(a, pid) {
+  const x = {...(a || {})}; ['inspections', 'noteLog', 'deletedIds', 'updatedAt'].forEach(k => delete x[k]);
+  if (can('proc.edit', pid)) ['inspExtra', 'inspFreq', 'inspOwn'].forEach(k => delete x[k]);
+  x.parts = assetParts(x).map(({lastReplaced, dueManual, replacedProof, ...p}) => p);
+  const empty = v => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+  return JSON.stringify(Object.keys(x).filter(k => !empty(x[k])).sort().map(k => [k, x[k]]));
+}
 function refreshIfSafe() {
   if (document.querySelector('dialog[open]')) return;
   const h = location.hash;
@@ -1705,7 +1788,7 @@ function bindAccountButton() {
       <div class="menu">
         <button class="btn" data-a="sync">⟳ Sync now</button>
         ${Cloud.isGod() ? '<button class="btn" data-a="users">👥 Users &amp; roles</button>' : ''}
-        ${Cloud.isAdmin() ? '<button class="btn" data-a="team">🧑‍🔧 Team – assign users to my sites</button><button class="btn" data-a="import">📥 Import my existing data</button>' : ''}
+        ${Cloud.isAdmin() ? '<button class="btn" data-a="team">🧑‍🔧 Team – assign Techs to my sites</button>' : ''}${can('asset.import') ? '<button class="btn" data-a="import">📥 Import my existing data</button>' : ''}
         <button class="btn" data-a="pw">🔑 Change password</button>
         <button class="btn danger" data-a="out">Sign out</button></div>`});
     m.el.addEventListener('click', async e => {
@@ -1803,7 +1886,7 @@ async function renderUsers() {
   view.innerHTML = '<div class="empty">Loading…</div>';
   const D = await loadDirectory();
   const chip = (sid, kind, uidv) => `<span class="badge ${kind === 'admin' ? '' : 'mem'}" style="margin:2px 4px 2px 0">${kind === 'admin' ? '★ ' : ''}${esc(D.siteName(sid))} <button class="x-btn" data-unassign="${kind}|${esc(sid)}|${uidv}" aria-label="Remove">×</button></span>`;
-  view.innerHTML = `<p class="small muted">God sets roles and creates sites. <b>Admins</b> manage the sites you assign them (★) and can add Users to those sites. <b>Users</b> only see sites they're assigned to.</p>
+  view.innerHTML = `<p class="small muted">God adds/edits everything and sets roles. <b>Admins</b> run the sites you assign them (★): add Techs there and edit maintenance procedures. <b>Techs</b> do maintenance and add notes on the sites they're assigned to.</p>
     ${inviteForm(D.sites, {roles: ['user', 'admin', 'god'], defaultRole: 'admin'})}
     <h2>People (${D.profiles.length})</h2><div class="list" id="userList">${D.profiles.map(p => {
       const a = D.admins.filter(x => x.user_id === p.id).map(x => chip(x.site_id, 'admin', p.id));
@@ -1859,7 +1942,7 @@ async function renderTeam() {
   const D = await loadDirectory();
   const mySites = Cloud.isGod() ? D.sites : D.sites.filter(s => Cloud.adminSites.has(s.id));
   const users = D.profiles.filter(p => p.role === 'user');
-  view.innerHTML = `<p class="small muted">Add people to the sites you manage. Users see and edit only the sites they're on.</p>
+  view.innerHTML = `<p class="small muted">Add Techs to the sites you manage. Techs see only the sites they're on, run inspections, sign off by QR scan, mark filters/belts replaced and add notes.</p>
     ${mySites.length ? inviteForm(mySites, {roles: ['user'], siteRequired: true}) : '<div class="notice warn">You are not the Admin of any site yet. Ask the God account to assign you.</div>'}
     ${mySites.map(s => {
       const ad = D.admins.filter(x => x.site_id === s.id).map(x => D.profiles.find(p => p.id === x.user_id)).filter(Boolean);
@@ -1873,7 +1956,7 @@ async function renderTeam() {
   if (mySites.length) bindInvite(() => renderTeam());
   view.onclick = async e => {
     const rm = e.target.closest('[data-rm]');
-    if (rm) { const [sid, u] = rm.dataset.rm.split('|'); const {error} = await Cloud.sb.from('site_members').delete().eq('site_id', sid).eq('user_id', u); toast(error ? error.message : 'Removed'); return renderTeam(); }
+    if (rm) { const [sid, u] = rm.dataset.rm.split('|'); try { await Cloud.invoke({action: 'unassign', site_id: sid, user_id: u}); toast('Removed from site'); } catch (x) { toast(x.message, 4000); } return renderTeam(); }
     const ad = e.target.closest('[data-add]');
     if (ad) { const sel = ad.parentElement.querySelector('.addSel'); const {error} = await Cloud.sb.from('site_members').upsert({site_id: ad.dataset.add, user_id: sel.value}, {ignoreDuplicates: true}); toast(error ? error.message : 'User added to site'); return renderTeam(); }
   };
@@ -1899,7 +1982,7 @@ function readLegacyDB() {
 }
 async function renderImport() {
   setChrome('Import my existing data', '/', accountButton()); bindAccountButton();
-  if (!Cloud.isAdmin()) return go('/', true);
+  if (!can('asset.import')) { toast(`Importing equipment: ${whoCan('asset.import')} only`); return go('/', true); }
   const legacy = await readLegacyDB();
   const mySites = (await Data.projects()).filter(p => Cloud.canAdminSite(p.id)).sort((a, b) => natCmp(a.name, b.name));
   view.innerHTML = `<p class="small">Bring data from the old on-this-phone version (v1) into the shared cloud sites. Nothing is deleted from the source.</p>
@@ -1984,12 +2067,16 @@ async function route() {
   const {parts, q} = parseHash();
   try {
     if (!DEMO && !LOCAL && !CLOUD_ON) return renderLogin();
+    await loadSiteTpl();
     if (!parts.length) return await renderHome();
     if (parts[0] === 'users') return await renderUsers();
     if (parts[0] === 'team') return await renderTeam();
     if (parts[0] === 'import') return await renderImport();
-    if (parts[0] === 'settings' && parts[1] === 'checklists' && !Cloud.canEditTemplates()) return go('/settings', true);
-    if (parts[0] === 'settings' && parts[1] === 'checklists') return parts[2] ? await renderChecklistEdit(parts[2]) : await renderChecklists();
+    if (parts[0] === 'settings' && parts[1] === 'checklists') {
+      const site = q.get('site') || '';
+      if (site ? !can('proc.edit', site) : !can('proc.global')) { toast(`Editing ${site ? 'procedures' : 'all-sites checklists'}: ${whoCan(site ? 'proc.edit' : 'proc.global')} only`); return go(site ? `/p/${encodeURIComponent(site)}` : '/settings', true); }
+      return parts[2] ? await renderChecklistEdit(parts[2], site) : await renderChecklists(site);
+    }
     if (parts[0] === 'settings') return await renderSettings();
     if (parts[0] === 'parts') return await renderParts(null, q);
     if (parts[0] === 'find') return await handleScan(q.get('tag') || '', q.get('p'), true);
@@ -2023,7 +2110,7 @@ async function renderHome() {
   const stats = {};
   assets.forEach(a => { const s = stats[a.projectId] || (stats[a.projectId] = {n: 0, cx: 0, issue: 0}); s.n++; if (a.status === 'Commissioned') s.cx++; if (a.status === 'Issue') s.issue++; });
   view.innerHTML = `
-    ${CLOUD_ON && Cloud.me ? `<div class="whoami small"><span>Signed in as <b>${esc(Cloud.me.full_name || Cloud.me.email)}</b> · <span class="badge">${esc(ROLE_LABEL[Cloud.role()])}</span></span>${Cloud.isGod() ? ' <a href="#/users">Users &amp; roles</a>' : ''}${Cloud.isAdmin() ? ' <a href="#/team">Team</a>' : ''}</div>` : ''}
+    ${CLOUD_ON && Cloud.me ? `<div class="whoami small"><span>Signed in as <b>${esc(Cloud.me.full_name || Cloud.me.email)}</b> · <span class="badge" id="roleBadge">${esc(ROLE_LABEL[Cloud.role()])}</span></span>${Cloud.isGod() ? ' <a href="#/users">Users &amp; roles</a>' : ''}${Cloud.isAdmin() ? ' <a href="#/team">Team</a>' : ''}</div>` : ''}
     <div class="row">${Cloud.canCreateSite() ? `<button class="btn primary" id="newProj">${ICON.plus} New ${CLOUD_ON ? 'Site' : 'Project'}</button>` : ''}<button class="btn" id="scanAny">${ICON.scan} Scan tag</button></div>
     ${partsReminders(projects, assets).map(reminderHtml).join('')}
     ${assets.some(a => assetParts(a).length) ? `<a class="btn block" id="allParts" href="#/parts" style="margin:4px 0 6px">🔧 Filters &amp; belts due – all projects</a>` : ''}
@@ -2119,7 +2206,7 @@ async function renderProject(pid) {
     <div class="resultbar"><span id="count"></span><button class="linkbtn" id="clearF">Clear filters</button></div>
     <div class="list" id="assetList"></div>
     <div class="row no-print"><button class="btn sm" id="bExport">Export</button><button class="btn sm" id="bImport">Import</button><button class="btn sm" id="bLabels">${ICON.print} Labels</button><button class="btn sm" id="bInsp">✅ Inspections</button><button class="btn sm" id="bParts">🔧 Parts due</button><button class="btn sm" id="bTree">🌳 System tree</button><button class="btn sm" id="bPanels">⚡ By panel</button></div>`;
-  setBottomBar(`<button class="btn" id="bScan">${ICON.scan} Scan</button><button class="btn primary" id="bAdd">${ICON.plus} Add asset</button>`);
+  setBottomBar(`<button class="btn" id="bScan">${ICON.scan} Scan</button>${can('asset.create', pid) ? `<button class="btn primary" id="bAdd">${ICON.plus} Add asset</button>` : '<button class="btn primary" id="bAddInsp">✅ Inspections due</button>'}`);
 
   const renderList = () => {
     saveFilters();
@@ -2148,10 +2235,11 @@ async function renderProject(pid) {
   $('#fFed').onchange = e => { f.fed = e.target.value; renderList(); };
   $('#fSort').onchange = e => { f.sort = e.target.value; renderList(); };
   $('#clearF').onclick = () => { Object.assign(f, {q: '', type: '', status: '', building: '', floor: '', panel: '', fed: ''}); renderProject(pid); };
-  $('#bAdd').onclick = () => go(`/p/${encodeURIComponent(pid)}/a/new`);
+  if ($('#bAdd')) $('#bAdd').onclick = () => go(`/p/${encodeURIComponent(pid)}/a/new`);
+  if ($('#bAddInsp')) $('#bAddInsp').onclick = () => go(`/p/${encodeURIComponent(pid)}/inspections`);
   $('#bScan').onclick = () => openScanner(pid);
   $('#bExport').onclick = () => exportDialog(p, assets, applyFilter(assets, f));
-  $('#bImport').onclick = () => importDialog(p, assets);
+  $('#bImport').onclick = () => can('asset.import', pid) ? importDialog(p, assets) : toast(`Importing equipment: ${whoCan('asset.import')} only`);
   $('#bLabels').onclick = () => go(`/p/${encodeURIComponent(pid)}/labels?filtered=1`);
   $('#bParts').onclick = () => go(`/p/${encodeURIComponent(pid)}/parts`);
   $('#bInsp').onclick = () => go(`/p/${encodeURIComponent(pid)}/inspections`);
@@ -2159,19 +2247,22 @@ async function renderProject(pid) {
   $('#bPanels').onclick = () => go(`/p/${encodeURIComponent(pid)}/panels`);
   $('#pMenu').onclick = () => {
     const m = modal({title: p.name, body: `<div class="menu">
-      ${Cloud.canAdminSite(pid) ? '<button class="btn" data-m="edit">✏️ Edit project details</button>' : ''}
+      ${can('site.edit', pid) ? '<button class="btn" data-m="edit">✏️ Edit project details</button>' : ''}
+      ${can('proc.edit', pid) ? '<button class="btn" data-m="proc">📋 Maintenance procedures (this site)</button>' : ''}
       <button class="btn" data-m="export">⬇️ Export to Excel / CSV</button>
-      <button class="btn" data-m="import">⬆️ Import from Excel / CSV</button>
+      ${can('asset.import', pid) ? '<button class="btn" data-m="import">⬆️ Import from Excel / CSV</button>' : ''}
       <button class="btn" data-m="labels">🖨️ Print QR tag labels</button>
       <button class="btn" data-m="insp">✅ Inspections – due, in progress, deficiencies</button>
       <button class="btn" data-m="parts">🔧 Filters &amp; belts due / email list</button>
       <button class="btn" data-m="tree">🌳 System tree (what feeds what)</button>
       <button class="btn" data-m="panels">⚡ Equipment by electrical panel</button>
-      ${Cloud.canAdminSite(pid) ? '<button class="btn danger" data-m="delete">🗑️ Delete project</button>' : ''}</div>`});
+      ${can('site.delete', pid) ? '<button class="btn danger" data-m="delete">🗑️ Delete project</button>' : ''}
+      <p class="small muted" style="margin:6px 2px 0">You are <b>${esc(ROLE_NAME[siteRole(pid)] || '—')}</b> on this site.</p></div>`});
     m.el.addEventListener('click', async e => {
       const b = e.target.closest('[data-m]'); if (!b) return; m.close();
       const a = b.dataset.m;
       if (a === 'edit') projectDialog(p);
+      if (a === 'proc') go(`/settings/checklists?site=${encodeURIComponent(pid)}`);
       if (a === 'export') exportDialog(p, assets, applyFilter(assets, f));
       if (a === 'import') importDialog(p, assets);
       if (a === 'labels') go(`/p/${encodeURIComponent(pid)}/labels?filtered=1`);
@@ -2193,7 +2284,8 @@ async function renderAsset(pid, aid) {
   if (!a) return go(`/p/${encodeURIComponent(pid)}`, true);
   const [photos, projAssets] = await Promise.all([Data.photos(aid), Data.assets(pid)]);
   const base = `/p/${encodeURIComponent(pid)}/a/${encodeURIComponent(aid)}`;
-  setChrome(a.tag, `/p/${encodeURIComponent(pid)}`, `<button class="icon-btn" id="hdrEdit" aria-label="Edit" style="font-size:16px;font-weight:700">Edit</button>`);
+  const canEdit = can('asset.edit', pid), role = siteRole(pid);
+  setChrome(a.tag, `/p/${encodeURIComponent(pid)}`, canEdit ? `<button class="icon-btn" id="hdrEdit" aria-label="Edit" style="font-size:16px;font-weight:700">Edit</button>` : '');
   const rows = FIELDS.filter(fl => !['tag','type','status','notes','installYear','lifeExpectancy','ageOverride',...REL_KEYS].includes(fl.key) && a[fl.key]).map(fl => `<dt>${esc(fl.label)}</dt><dd>${esc(a[fl.key])}</dd>`).join('');
   const aParts = assetParts(a);
   const partsCard = `<div class="card parts-card" id="partsCard"><div class="lbl">Filters &amp; belts</div>
@@ -2204,16 +2296,21 @@ async function renderAsset(pid, aid) {
       ${pt.notes ? `<div class="small muted">${esc(pt.notes)}</div>` : ''}</div>
       <button class="btn sm" data-prep="${esc(pt.id)}" title="Scan the unit's tag, then mark replaced today">${Proof.get(a) ? '✓ Replaced' : '📷 Replaced'}</button></div>`; }).join('')
       + `<a class="linkbtn" style="display:inline-flex;align-items:center" href="#/p/${encodeURIComponent(pid)}/parts">Parts due list &amp; email ›</a>`
-    : '<p class="muted small" style="margin:4px 0">None set up. Tap <b>Edit details</b> to add filter sizes or belts and how often they’re replaced.</p>'}</div>`;
+    : `<p class="muted small" style="margin:4px 0">None set up.${canEdit ? ' Tap <b>Edit details</b> to add filter sizes or belts and how often they’re replaced.' : ''}</p>`}</div>`;
   view.innerHTML = `
     <div class="hero"><div style="display:flex;gap:12px;align-items:flex-start">
       <div style="flex:1;min-width:0"><div class="tag">${esc(a.tag)}</div>
         <div class="meta"><span class="badge">${esc(a.type || '—')}</span>${statusPill(a.status)}${lifePill(a)}</div>
         <div class="muted small" style="margin-top:8px">${esc(p.name)}</div></div>
       <div class="qr-mini" title="QR for ${esc(a.tag)}">${qrSvg(a.tag)}</div></div></div>
-    <div class="card"><div class="lbl">Status — tap to update</div><div class="status-pick" id="stPick">${STATUSES.map(s =>
-      `<button data-s="${esc(s)}" class="${(a.status || 'Not started') === s ? 'on ' + STATUS_CLASS[s] : ''}">${esc(s)}</button>`).join('')}</div></div>
+    ${role !== 'god' ? `<div class="notice small role-note" id="roleNote"><b>You’re ${role === 'admin' ? 'an Admin' : 'a Tech'} on this site.</b> ${role === 'admin'
+      ? 'You can run maintenance, add notes and edit this unit’s maintenance procedure. Equipment details are edited by God.'
+      : 'You can run inspections, sign off with a QR scan, mark filters/belts replaced and add notes. Maintenance procedures are set by ' + esc(whoCan('proc.edit')) + '; equipment details by ' + esc(whoCan('asset.edit')) + '.'}</div>` : ''}
+    <div class="card"><div class="lbl">Status${can('asset.status', pid) ? ' — tap to update' : ''}</div><div class="status-pick ${can('asset.status', pid) ? '' : 'ro'}" id="stPick">${STATUSES.map(s =>
+      `<button data-s="${esc(s)}" class="${(a.status || 'Not started') === s ? 'on ' + STATUS_CLASS[s] : ''}" ${can('asset.status', pid) ? '' : 'disabled'}>${esc(s)}</button>`).join('')}</div>
+      ${can('asset.status', pid) ? '' : `<div style="margin-top:6px">${lockNote('asset.status', 'Status')}</div>`}</div>
     ${inspCardHtml(pid, a)}
+    ${notesCardHtml(pid, a)}
     ${relCardHtml(pid, a, relIndex(projAssets))}
     ${lifeCardHtml(a)}
     ${partsCard}
@@ -2221,20 +2318,25 @@ async function renderAsset(pid, aid) {
     ${a.notes ? `<div class="card"><div class="lbl">Notes</div><div style="white-space:pre-wrap">${esc(a.notes)}</div></div>` : ''}
     <div class="card"><div class="lbl">Nameplate photos (${photos.length})</div><div class="photos" id="phGrid">
       ${photos.map(ph => `<button class="ph" data-ph="${esc(ph.id)}"><img alt="Photo" src="${objURL(ph.blob)}"></button>`).join('')}
-      <label class="addph">${ICON.camera}<span>Add photo</span><input type="file" accept="image/*" capture="environment" multiple hidden id="phInput"></label></div></div>
-    <div class="row"><button class="btn" id="bLabel">${ICON.print} Print label</button><button class="btn" id="bDup">Duplicate</button></div>
-    ${Cloud.canAdminSite(pid) ? '<div class="row"><button class="btn danger" id="bDel">Delete asset</button></div>' : ''}
+      ${can('asset.photos', pid) ? `<label class="addph">${ICON.camera}<span>Add photo</span><input type="file" accept="image/*" capture="environment" multiple hidden id="phInput"></label>` : ''}</div>
+      ${can('asset.photos', pid) ? '' : lockNote('asset.photos', 'Nameplate photos')}</div>
+    <div class="row"><button class="btn" id="bLabel">${ICON.print} Print label</button>${can('asset.create', pid) ? '<button class="btn" id="bDup">Duplicate</button>' : ''}</div>
+    ${can('asset.delete', pid) ? '<div class="row"><button class="btn danger" id="bDel">Delete asset</button></div>' : ''}
+    ${canEdit ? '' : `<p class="small">${lockNote('asset.edit', 'Equipment details, nameplate, power, filters/belts setup')}</p>`}
     <p class="muted small">Updated ${esc(new Date(a.updatedAt || a.createdAt).toLocaleString())}</p>`;
-  setBottomBar(`<button class="btn" id="bScan">${ICON.scan} Scan next</button><button class="btn primary" id="bEdit">Edit details</button>`);
-  $('#hdrEdit').onclick = $('#bEdit').onclick = () => go(base + '/edit');
+  setBottomBar(`<button class="btn" id="bScan">${ICON.scan} Scan next</button>${canEdit ? '<button class="btn primary" id="bEdit">Edit details</button>' : can('notes.add', pid) ? '<button class="btn primary" id="bNote">📝 Add note</button>' : ''}`);
+  if (canEdit) $('#hdrEdit').onclick = $('#bEdit').onclick = () => go(base + '/edit');
+  if ($('#bNote')) $('#bNote').onclick = () => { const t = $('#noteText'); if (t) { t.scrollIntoView({block: 'center'}); t.focus(); } };
+  bindNotes(pid, aid);
   $('#bScan').onclick = () => openScanner(pid);
   $('#stPick').onclick = async e => {
     const b = e.target.closest('[data-s]'); if (!b) return;
+    if (!can('asset.status', pid)) return toast(`Status: ${whoCan('asset.status')} only`);
     a.status = b.dataset.s; await Data.saveAsset(a); toast(`${a.tag}: ${a.status}`);
     $$('#stPick button').forEach(x => x.className = x.dataset.s === a.status ? 'on ' + STATUS_CLASS[a.status] : '');
     $('.hero .pill').outerHTML = statusPill(a.status);
   };
-  $('#phInput').onchange = async e => {
+  if ($('#phInput')) $('#phInput').onchange = async e => {
     const files = [...e.target.files]; if (!files.length) return;
     toast('Saving photo…');
     for (const f of files) await Data.addPhoto(aid, await resizeImage(f));
@@ -2245,12 +2347,13 @@ async function renderAsset(pid, aid) {
     const ph = photos.find(x => x.id === b.dataset.ph);
     modal({title: `${a.tag} photo`, wide: true, body: `<img class="photo-full" src="${objURL(ph.blob)}" alt="Photo">`, actions: [
       {label: 'Download', onClick: () => downloadBlob(ph.blob, `${slug(a.tag)}_${ph.id.slice(0, 6)}.jpg`)},
-      {label: 'Delete photo', cls: 'danger', onClick: async () => { if (await confirmBox('Delete photo?', 'This cannot be undone.', 'Delete', true)) { await Data.deletePhoto(ph.id); route(); } }},
+      ...(can('asset.photos', pid) ? [{label: 'Delete photo', cls: 'danger', onClick: async () => { if (await confirmBox('Delete photo?', 'This cannot be undone.', 'Delete', true)) { await Data.deletePhoto(ph.id); route(); } }}] : []),
     ]});
   };
   $('#partsCard').onclick = async e => {
     const b = e.target.closest('[data-prep]'); if (!b) return;
     const pt = aParts.find(x => x.id === b.dataset.prep); if (!pt) return;
+    if (!can('maint.do', pid)) return toast('You don’t have access to this site');
     const nd = partNextDue({...pt, lastReplaced: today()});
     const proof = await requireScan(a, 'mark it replaced'); if (!proof) return;
     if (!await confirmBox('Mark replaced today?', `${esc(pt.kind)} <b>${esc(pt.size || '')}</b> on ${esc(a.tag)} replaced ${esc(fmtDate(today()))}. Next due becomes <b>${esc(fmtDate(nd))}</b>.<br><span class="small">${proofBadge({scanVerified: true})} ${esc(a.tag)} tag scanned.</span>`, 'Mark replaced')) return;
@@ -2258,9 +2361,9 @@ async function renderAsset(pid, aid) {
     if (r) { toast(`Next due ${fmtDate(r.next)}`); route(); }
   };
   const bis = $('#bInspStart'); if (bis) bis.onclick = () => startInspection(pid, aid);
-  $('#bInspSetup').onclick = () => inspSetupDialog(pid, a);
+  if ($('#bInspSetup')) $('#bInspSetup').onclick = () => inspSetupDialog(pid, a);
   $('#bLabel').onclick = () => go(`/p/${encodeURIComponent(pid)}/labels?ids=${encodeURIComponent(aid)}`);
-  $('#bDup').onclick = () => go(`/p/${encodeURIComponent(pid)}/a/new?from=${encodeURIComponent(aid)}`);
+  if ($('#bDup')) $('#bDup').onclick = () => go(`/p/${encodeURIComponent(pid)}/a/new?from=${encodeURIComponent(aid)}`);
   if ($('#bDel')) $('#bDel').onclick = async () => {
     if (await confirmBox('Delete asset?', `Delete <b>${esc(a.tag)}</b> and its ${photos.length} photo(s)?`, 'Delete', true)) {
       await Data.deleteAsset(aid); toast('Asset deleted'); go(`/p/${encodeURIComponent(pid)}`);
@@ -2272,11 +2375,48 @@ const REL_KEYS = ['fedFrom', 'controlledBy', 'powerPanel', 'breaker', 'voltage',
 const assetHref = (pid, a) => `#/p/${encodeURIComponent(pid)}/a/${encodeURIComponent(a.id)}`;
 const newTagHref = (pid, tag) => `#/p/${encodeURIComponent(pid)}/a/new?tag=${encodeURIComponent(tag)}`;
 const panelHref = (pid, panel) => `#/p/${encodeURIComponent(pid)}/panels?panel=${encodeURIComponent(panel)}`;
+/* ---- Equipment notes log (v2.2): timestamped, author-tagged; anyone on the site adds, author / God delete ---- */
+function myIdentity() {
+  if (DEMO) return {id: 'demo-' + demoRole(), name: `Demo ${ROLE_NAME[demoRole()]}`};
+  if (CLOUD_ON && Cloud.me) return {id: Cloud.me.id, name: Cloud.me.full_name || Cloud.me.email || ''};
+  return {id: 'local', name: localStorage.getItem(LSK('at-inspector')) || 'This device'};
+}
+const noteList = a => (Array.isArray(a && a.noteLog) ? a.noteLog : []).filter(n => n && n.text).slice().sort((x, y) => natCmp(y.at, x.at));
+const canDelNote = (pid, n) => can('notes.manageAll', pid) || (can('notes.add', pid) && n.byId === myIdentity().id);
+function notesCardHtml(pid, a) {
+  const list = noteList(a);
+  return `<div class="card notes-card" id="notesCard"><div class="lbl">Equipment notes (${list.length})</div>
+    ${can('notes.add', pid) ? `<div class="field" style="margin:4px 0 8px"><label for="noteText" class="sr-only">New note</label><textarea id="noteText" rows="2" placeholder="e.g. Bearing noise on supply fan – monitor next visit"></textarea></div>
+      <button class="btn sm primary" id="noteAdd">📝 Add note</button>` : ''}
+    <div class="note-list">${list.map(n => `<div class="note-row" data-nid="${esc(n.id)}"><div class="note-meta"><b>${esc(n.by || 'Unknown')}</b> · ${esc(n.at ? new Date(n.at).toLocaleString([], {month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit'}) : '')}</div>
+      <div class="note-text">${esc(n.text)}</div>${canDelNote(pid, n) ? `<button class="linkbtn note-del" data-ndel="${esc(n.id)}">Delete</button>` : ''}</div>`).join('') || '<p class="muted small" style="margin:6px 0 0">No notes yet.</p>'}</div></div>`;
+}
+async function addNote(aid, text) {
+  const a = await Data.asset(aid); if (!a) return null;
+  const me = myIdentity();
+  a.noteLog = [...(Array.isArray(a.noteLog) ? a.noteLog : []), {id: uid(), at: nowISO(), by: me.name, byId: me.id, text: String(text).trim().slice(0, 2000)}];
+  await Data.saveAsset(a); return a;
+}
+async function deleteNote(aid, nid) {
+  const a = await Data.asset(aid); if (!a) return;
+  a.noteLog = (a.noteLog || []).filter(n => n.id !== nid); tombstone(a, nid); await Data.saveAsset(a);
+}
+function bindNotes(pid, aid) {
+  const c = $('#notesCard'); if (!c) return;
+  const add = $('#noteAdd', c);
+  if (add) add.onclick = async () => { const t = $('#noteText').value.trim(); if (!t) { toast('Type a note first'); return; } await addNote(aid, t); toast('Note added'); route(); };
+  c.addEventListener('click', async e => {
+    const b = e.target.closest('[data-ndel]'); if (!b) return;
+    const a = await Data.asset(aid), n = (a.noteLog || []).find(x => x.id === b.dataset.ndel); if (!n || !canDelNote(pid, n)) return;
+    if (await confirmBox('Delete note?', esc(n.text), 'Delete', true)) { await deleteNote(aid, n.id); route(); }
+  });
+}
 function relCardHtml(pid, a, idx) {
   const fed = fedList(a).filter(t => t !== normTag(a.tag)), feeds = idx.feeds(a.tag), path = upstreamPath(a, idx);
   const tagLink = t => { const x = idx.byTag.get(t);
     return x ? `<a class="rel-link" href="${assetHref(pid, x)}"><b>${esc(x.tag)}</b>${x.type ? `<span class="badge">${esc(x.type)}</span>` : ''}<span class="chev">›</span></a>`
-      : `<a class="rel-link missing" href="${newTagHref(pid, t)}" title="Not tagged yet – tap to add it"><b>${esc(t)}</b><span class="muted small">not tagged yet · add</span><span class="chev">+</span></a>`; };
+      : can('asset.create', pid) ? `<a class="rel-link missing" href="${newTagHref(pid, t)}" title="Not tagged yet – tap to add it"><b>${esc(t)}</b><span class="muted small">not tagged yet · add</span><span class="chev">+</span></a>`
+      : `<span class="rel-link missing"><b>${esc(t)}</b><span class="muted small">not tagged yet</span></span>`; };
   const ctrl = String(a.controlledBy || '').split(/\s*,\s*/).filter(Boolean).map(c => { const x = idx.byTag.get(normTag(c));
     return x && x.id !== a.id ? `<a href="${assetHref(pid, x)}"><b>${esc(x.tag)}</b></a>` : esc(c); }).join(', ');
   const pw = [a.powerPanel && `<a class="rel-panel" href="${panelHref(pid, normPanel(a.powerPanel))}">Panel ${esc(normPanel(a.powerPanel))}</a>`, a.breaker && `<b>${esc(cktLabel(a.breaker))}</b>`, a.voltage && esc(a.voltage)].filter(Boolean).join(' · ');
@@ -2290,8 +2430,8 @@ function relCardHtml(pid, a, idx) {
   const none = !fed.length && !a.controlledBy && !hasPower(a);
   return `<div class="card rel-card" id="relCard"><div class="lbl">Relationships &amp; power</div>
     ${rows.length ? `<dl class="kv rel-kv">${rows.join('')}</dl>` : ''}
-    ${none ? `<p class="muted small" style="margin:4px 0">${feeds.length ? 'This unit\'s own feed, controller and power aren\'t recorded.' : 'Not recorded.'} Tap <b>Edit details</b> to add what feeds it (e.g. AHU-1), what controls it, and its panel / breaker.</p>` : ''}
-    <div class="rel-actions"><a class="linkbtn" href="#/p/${encodeURIComponent(pid)}/a/new?fed=${encodeURIComponent(a.tag)}">+ Add unit fed from ${esc(a.tag)}</a>
+    ${none ? `<p class="muted small" style="margin:4px 0">${feeds.length ? 'This unit\'s own feed, controller and power aren\'t recorded.' : 'Not recorded.'}${can('asset.edit', pid) ? ' Tap <b>Edit details</b> to add what feeds it (e.g. AHU-1), what controls it, and its panel / breaker.' : ''}</p>` : ''}
+    <div class="rel-actions">${can('asset.create', pid) ? `<a class="linkbtn" href="#/p/${encodeURIComponent(pid)}/a/new?fed=${encodeURIComponent(a.tag)}">+ Add unit fed from ${esc(a.tag)}</a>` : ''}
       <a class="linkbtn" href="#/p/${encodeURIComponent(pid)}/tree?focus=${encodeURIComponent(normTag(a.tag))}">System tree ›</a></div></div>`;
 }
 
@@ -2378,6 +2518,10 @@ async function renderPanels(pid, q) {
 /* ---------------- Asset form (new / edit) ---------------- */
 async function renderAssetForm(pid, aid, q) {
   const p = await Data.project(pid); if (!p) return go('/', true);
+  if (!can(aid ? 'asset.edit' : 'asset.create', pid)) {
+    toast(`${aid ? 'Editing' : 'Adding'} equipment: ${whoCan(aid ? 'asset.edit' : 'asset.create')} only`, 3200);
+    return go(aid ? `/p/${encodeURIComponent(pid)}/a/${encodeURIComponent(aid)}` : `/p/${encodeURIComponent(pid)}`, true);
+  }
   const assets = await Data.assets(pid);
   let a, isNew = !aid;
   if (aid) { a = await Data.asset(aid); if (!a) return go(`/p/${encodeURIComponent(pid)}`, true); }
@@ -2716,7 +2860,10 @@ async function handleScan(raw, pid, fromRoute, method) {
     go(`/p/${encodeURIComponent(a.projectId)}/a/${encodeURIComponent(a.id)}`, fromRoute);
     if (proof) setTimeout(() => scanOffer(a), 250);
   };
-  const createIn = id => go(`/p/${encodeURIComponent(id)}/a/new?tag=${encodeURIComponent(tag)}&scanned=1`, fromRoute);
+  const createIn = id => {
+    if (!can('asset.create', id)) { if (fromRoute) go(`/p/${encodeURIComponent(id)}`, true); return modal({title: `Tag ${tag}`, body: `<p>No equipment with tag <b>${esc(tag)}</b> on this site.</p><p class="small">${lockNote('asset.create', 'Adding equipment')}</p>`, actions: [{label: 'OK', cls: 'primary'}]}); }
+    go(`/p/${encodeURIComponent(id)}/a/new?tag=${encodeURIComponent(tag)}&scanned=1`, fromRoute);
+  };
   if (pid && projects.find(p => p.id === pid)) {
     const local = matches.find(a => a.projectId === pid);
     if (local) return openA(local);
@@ -3078,12 +3225,15 @@ async function renderSettings() {
       ${persisted ? '' : '<button class="btn sm" id="persistBtn">Request storage protection</button>'}</div>
     ${CLOUD_ON && Cloud.me ? `<div class="card"><div class="lbl">Account</div>
       <p style="margin:4px 0">Signed in as <b>${esc(Cloud.me.full_name || Cloud.me.email)}</b> (${esc(Cloud.me.email)}) · <span class="badge">${esc(ROLE_LABEL[Cloud.role()])}</span></p>
-      <p class="small muted" style="margin:4px 0 8px">${Cloud.pending() ? `${Cloud.pending()} change(s) waiting to sync.` : 'All changes synced.'} Edits made offline are queued and sync automatically; if two people edit the same asset, the last one saved wins.</p>
-      <div class="menu">${Cloud.isGod() ? '<a class="btn block" href="#/users">👥 Users &amp; roles</a>' : ''}${Cloud.isAdmin() ? '<a class="btn block" href="#/team">🧑‍🔧 Team – assign users to my sites</a><a class="btn block" href="#/import">📥 Import my existing data (old version / backup file)</a>' : ''}
+      <p class="small muted" style="margin:4px 0 8px">${Cloud.pending() ? `${Cloud.pending()} change(s) waiting to sync.` : 'All changes synced.'} Edits made offline are queued and sync automatically. Inspections and notes from different phones are merged; for other details the last one saved wins.</p>
+      <div class="menu">${Cloud.isGod() ? '<a class="btn block" href="#/users">👥 Users &amp; roles</a>' : ''}${Cloud.isAdmin() ? '<a class="btn block" href="#/team">🧑‍🔧 Team – assign Techs to my sites</a>' : ''}${can('asset.import') ? '<a class="btn block" href="#/import">📥 Import my existing data (old version / backup file)</a>' : ''}
       <button class="btn block" id="stSync">⟳ Sync now</button><button class="btn block danger" id="stOut">Sign out</button></div></div>` : ''}
     ${Cloud.canEditTemplates() ? `<div class="card"><div class="lbl">Inspection checklists</div>
       <p class="small" style="margin:4px 0 10px">Task lists per equipment type (AHU, chiller, pump…): add, remove or reorder items, mark required / optional, ask for readings, and set the default interval.</p>
-      <a class="btn block" id="setChk" href="#/settings/checklists">✅ Edit inspection checklists</a></div>` : ''}
+      <a class="btn block" id="setChk" href="#/settings/checklists">✅ Edit inspection checklists (all sites)</a></div>` : ''}
+    ${!can('proc.global') && projects.some(p => can('proc.edit', p.id)) ? `<div class="card"><div class="lbl">Maintenance procedures</div>
+      <p class="small" style="margin:4px 0 10px">Checklists for the sites you manage (changes apply to that site only).</p>
+      <div class="menu">${projects.filter(p => can('proc.edit', p.id)).map(p => `<a class="btn block" href="#/settings/checklists?site=${encodeURIComponent(p.id)}">📋 ${esc(p.name)}</a>`).join('')}</div></div>` : ''}
     <div class="card"><div class="lbl">Backup (includes photos)</div>
       <p class="small">Saves everything to one <b>.json</b> file you can keep in email / Drive / OneDrive and restore on any device. Do this at the end of each site visit.</p>
       <div class="row">${canShareFiles() ? '<button class="btn" id="bkShare">Share backup…</button>' : ''}<button class="btn primary" id="bkDl">Download backup</button></div>
@@ -3207,6 +3357,10 @@ function demoData() {
   A(P2, {tag: 'EF-1', type: 'Exhaust Fan', manufacturer: 'Ventex Fans (sample)', model: 'VX-14K', serial: 'DEMO-S-EF1-3301', capacity: '1,200 CFM', building: 'Main', floor: 'Roof', room: 'Roof – kitchen', areaServed: 'Kitchen hood',
     fedFrom: '', controlledBy: 'Hood control panel', powerPanel: 'RP-1', breaker: '25,27', voltage: '208V/1ph', disconnect: 'At fan', installYear: String(Y - 1), status: 'Installed'});
   demoInspections(assets, t);
+  const ahu1 = assets.find(x => x.id === 'demo-m-ahu-1');
+  if (ahu1) ahu1.noteLog = [
+    {id: 'demo-n1', at: stamp(4320), by: 'Demo Admin', byId: 'demo-admin', text: 'Owner asked for MERV 14 finals from now on – order the 24x24x12s.'},
+    {id: 'demo-n2', at: stamp(1440), by: 'Demo Tech', byId: 'demo-user', text: 'Slight bearing noise on supply fan. Monitor next visit.'}];
   return {projects, assets};
 }
 function demoNameplate(a) {
@@ -3247,8 +3401,11 @@ async function resetDemo() {
 function demoBanner() {
   document.body.classList.add('demo');
   const b = document.createElement('div'); b.className = 'demo-banner no-print'; b.id = 'demoBanner'; b.setAttribute('role', 'note');
-  b.innerHTML = `<span class="db-txt"><span><b>Demo mode</b> – sample data</span></span><span class="db-btns"><button class="btn sm" id="demoReset">Reset demo</button><button class="btn sm" id="demoExit">Exit demo</button></span>`;
+  b.innerHTML = `<span class="db-txt"><span><b>Demo mode</b> – sample data</span></span><span class="db-btns">
+    <label class="db-role">View as <select id="demoRole" aria-label="Demo role">${DEMO_ROLES.map(r => `<option value="${r}" ${demoRole() === r ? 'selected' : ''}>${ROLE_NAME[r]}</option>`).join('')}</select></label>
+    <button class="btn sm" id="demoReset">Reset demo</button><button class="btn sm" id="demoExit">Exit demo</button></span>`;
   document.body.insertBefore(b, document.body.firstChild);
+  $('#demoRole').onchange = e => { localStorage.setItem(LSK('at-demo-role'), e.target.value); toast(`Viewing as ${ROLE_NAME[e.target.value]}`); route(); };
   $('#demoReset').onclick = async () => {
     if (!await confirmBox('Reset demo?', 'Puts the sample projects back the way they started. Your own data (outside demo mode) is not affected.', 'Reset demo')) return;
     await resetDemo(); toast('Demo data reset'); if (location.hash.replace(/^#\/?/, '')) go('/'); else route();
@@ -3263,7 +3420,7 @@ window.AssetTagger = {Data, DB, buildExport, planImport, parseImportFile, handle
   splitTags, fedList, normPanel, relIndex, upstreamPath, renameRefs, powerLine, typeSummary, applyFilter, FIELDS,
   addMonths, normPart, partNextDue, partStatus, partHits, collectParts, partTotals, partsContext, partsEmail, parseEmails, parseFreq, applyPartsImport, buildPartsXlsx, version: APP_VERSION,
   getTemplate, defaultTemplate, newInspection, inspCounts, inspResult, inspNextDue, inspDueStatus, inspFreqOf, inspBuckets, inspRows, inspText, INSP_DEFAULTS,
-  Proof, requireScan, proofFields, proofText, markPartReplaced,
+  Proof, requireScan, proofFields, proofText, markPartReplaced, PERMS, can, siteRole, whoCan, addNote, deleteNote, coreSig,
   demo: DEMO, get dbName() { return DB_NAME; }, Cloud, seedDemo: () => seedDemo(), resetDemo: () => resetDemo()};
 if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', {scope: './'}).catch(e => console.warn('SW registration failed', e)));
