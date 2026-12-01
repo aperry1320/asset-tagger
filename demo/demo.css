@@ -23,7 +23,12 @@ a{color:var(--blue)}
 .btn.ghost-light{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
 .btn:focus-visible{outline:3px solid #ffb300;outline-offset:2px}
 /* hero */
-.hero{background:linear-gradient(160deg,#0b5cab 0%,#0a4a8a 55%,#083b6e 100%);color:#fff;position:relative;z-index:1}
+.hero{background:#083b6e;color:#fff;position:relative;z-index:1;isolation:isolate}
+.hero::before{content:'';position:absolute;inset:0;z-index:-1;background:
+  linear-gradient(105deg,rgba(6,22,42,.88) 0%,rgba(8,40,78,.78) 42%,rgba(6,24,48,.72) 100%),
+  url("img/hero-plant.webp") center 40%/cover no-repeat;
+  pointer-events:none}
+.hero h1,.hero .lead{text-shadow:0 2px 18px rgba(0,0,0,.35)}
 .hero .wrap{display:grid;gap:36px;padding-top:48px;padding-bottom:0;align-items:end}
 .eyebrow{display:inline-block;font-size:13px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#bcd8f7;margin-bottom:12px}
 .hero h1{font-size:clamp(32px,6.4vw,54px);line-height:1.08;margin:0 0 18px;letter-spacing:-.02em}
@@ -94,3 +99,51 @@ footer a{color:#d6e4f2}
 footer .fl{display:flex;gap:18px;flex-wrap:wrap}
 .skip{position:absolute;left:-999px;top:0}
 .skip:focus{left:10px;top:10px;z-index:99;background:#fff;padding:8px 12px;border-radius:8px}
+
+/* mobile section nav */
+@media(max-width:859px){
+  .nav .wrap{flex-wrap:wrap;padding-top:8px;padding-bottom:0}
+  .nav-links{display:flex;order:3;width:100%;gap:16px;overflow-x:auto;padding:4px 0 12px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{white-space:nowrap;font-size:14px}
+}
+
+/* equipment catalog + what we provide */
+.catalog{padding:64px 0;border-top:1px solid var(--line)}
+.catalog.tint{background:var(--bg)}
+.every{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px 24px;margin:0 0 40px}
+.catalog.tint .every{border-color:#c9def3;background:#fff}
+.every h3{margin:0 0 6px;font-size:20px}
+.every > p{margin:0 0 14px;color:var(--muted);font-size:16px}
+.every ul{list-style:none;padding:0;margin:0;display:grid;gap:2px 24px}
+@media(min-width:700px){.every ul{grid-template-columns:1fr 1fr}}
+.every li{position:relative;padding:5px 0 5px 32px;font-size:15.5px}
+.every li::before{content:'';position:absolute;left:2px;top:9px;width:18px;height:18px;border-radius:50%;background:var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b5cab' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center/12px no-repeat}
+.eq-group{margin:0 0 36px}
+.eq-group:last-child{margin-bottom:0}
+.eq-group h3{margin:0 0 4px;font-size:22px;letter-spacing:-.01em}
+.eq-group .g-sub{color:var(--muted);margin:0 0 16px;font-size:15.5px}
+.eq-grid{display:grid;gap:14px}
+@media(min-width:680px){.eq-grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1040px){.eq-grid.cols-3{grid-template-columns:repeat(3,1fr)}}
+.eq{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:18px;display:grid;grid-template-columns:44px 1fr;gap:6px 14px;align-items:start}
+.eico{width:44px;height:44px;border-radius:12px;background:var(--soft);color:var(--blue);display:flex;align-items:center;justify-content:center;grid-row:1 / span 2}
+.eico svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.eq h4{margin:0;font-size:18px;line-height:1.2}
+.eq .ename{color:var(--muted);font-size:14px;margin:2px 0 0}
+.eq .body{grid-column:1 / -1}
+.eq .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
+.eq .chip{font-size:12px;font-weight:700;color:var(--blue-d);background:var(--soft);border-radius:999px;padding:3px 10px}
+.eq p.aka{margin:0 0 6px;color:var(--muted);font-size:13.5px}
+.eq ul{margin:0;padding:0 0 0 18px;color:var(--muted);font-size:14.5px}
+.eq li{margin:0 0 2px}
+.prov-grid{display:grid;gap:16px}
+@media(min-width:680px){.prov-grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1040px){.prov-grid{grid-template-columns:repeat(3,1fr)}}
+.prov{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:22px}
+.prov .ico{font-size:26px;margin-bottom:8px;line-height:1}
+.prov h3{margin:0 0 6px;font-size:19px}
+.prov p{margin:0;color:var(--muted);font-size:15.5px}
+.eq-grid.solo{width:100%;max-width:560px;grid-template-columns:1fr}
+.eq .ename:empty,.eq .ename:blank{min-height:0}
+/* keep a one-line subtitle slot when we use &nbsp; so titles line up in a row of cards */

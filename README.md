@@ -38,8 +38,8 @@ The browser only contains the *publishable* key (public by design – Row Level 
 * Admins can see the list of all non-God accounts (name/email) so they can add existing people to their sites.
 * Checklist templates are shared by everyone (one set for the whole company).
 
-## Demo mode & showcase (v1.4.0)
-- `/demo/` is a static showcase / landing page (no JavaScript). The app's service worker deliberately passes `/demo/` requests to the network,
+## Demo mode & showcase (v1.4.0, expanded)
+- `/demo/` is a static showcase / landing page (no JavaScript). It lists every built-in equipment type (with typical service life and the default inspection checklist) and the deliverables you can hand a customer: QR labels, a full asset registry, age and replacement planning, filter and belt parts lists, system and power mapping, inspections, role-based access, and Excel export. The app's service worker deliberately passes `/demo/` requests to the network,
   so the page is never replaced by the app shell.
 - Opening the app with `?demo=1` starts **demo mode**: a separate IndexedDB database (`asset-tagger-demo`) and separate `demo:`-prefixed
   storage keys, preloaded with a fictional "Sample Medical Office Building" (chiller plant, boiler, 3 AHUs, 15 VAVs, exhaust fans, RTU,
