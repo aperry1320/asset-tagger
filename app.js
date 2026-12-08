@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -52,7 +52,34 @@ function siteRole(pid) {
 const can = (perm, pid) => { const r = siteRole(pid); return !!r && (PERMS[perm] || []).includes(r); };
 const whoCan = perm => (PERMS[perm] || []).map(r => ROLE_NAME[r]).join(' or ');
 const lockNote = (perm, what) => `<span class="lock-note">🔒 ${esc(what)}: ${esc(whoCan(perm))} only</span>`;
-const TYPES = ['AHU','RTU','Chiller','Boiler','Pump','VAV','FCU','Exhaust Fan','Cooling Tower','Heat Exchanger','VRF Unit','Other'];
+const TYPES = ['AHU','RTU','Chiller','Boiler','Pump','VAV','FCU','Exhaust Fan','Cooling Tower','Heat Exchanger','VRF Unit','CRAC / CRAH',
+  'Electrical Panel','Automatic Transfer Switch','Generator','UPS','Battery String / Cabinet','PDU','Fire Alarm Panel','Sprinkler Riser / Valves','Fire Pump','Fire Extinguisher','Fire / Smoke Damper','Emergency / Exit Light','Other'];
+/* v2.3.0: type picker groups (display only – the stored type is still the plain name). */
+const TYPE_GROUPS = [
+  ['HVAC & mechanical', ['AHU','RTU','Chiller','Boiler','Pump','VAV','FCU','Exhaust Fan','Cooling Tower','Heat Exchanger','VRF Unit','CRAC / CRAH']],
+  ['Electrical & critical power', ['Electrical Panel','Automatic Transfer Switch','Generator','UPS','Battery String / Cabinet','PDU']],
+  ['Fire & life safety', ['Fire Alarm Panel','Sprinkler Riser / Valves','Fire Pump','Fire Extinguisher','Fire / Smoke Damper','Emergency / Exit Light']],
+  ['Other', ['Other']],
+];
+const typeOptGroups = sel => TYPE_GROUPS.map(([g, ts]) => `<optgroup label="${esc(g)}">${ts.map(t => `<option ${t === sel ? 'selected' : ''}>${esc(t)}</option>`).join('')}</optgroup>`).join('');
+/* Types where a filter / belt list makes no sense: the Filters & belts card is tucked away for them (any existing parts still show). */
+const NO_PARTS_TYPES = ['Electrical Panel','Automatic Transfer Switch','Generator','Battery String / Cabinet','PDU','Fire Alarm Panel','Sprinkler Riser / Valves','Fire Pump','Fire Extinguisher','Fire / Smoke Damper','Emergency / Exit Light'];
+/* Type-specific hint for the Capacity / size field (same field, so spreadsheets and exports are unchanged). */
+const CAPACITY_HINTS = {
+  'Electrical Panel': 'e.g. 225A, 42 circuits, 208Y/120V 3ph (panelboard / switchboard / MCC)',
+  'CRAC / CRAH': 'e.g. 30 ton CRAH chilled water, 12,000 CFM (or 20 ton DX CRAC)',
+  'UPS': 'e.g. 500 kVA / 450 kW double-conversion, 15 min runtime',
+  'Battery String / Cabinet': 'e.g. 40 x 12V VRLA 100Ah, 480V string (or wet cell, 60 cells)',
+  'PDU': 'e.g. 225 kVA, 480V in / 208Y/120V out, 42 poles',
+  'Automatic Transfer Switch': 'e.g. 400A, 4-pole, 480V 3ph, open / closed transition',
+  'Generator': 'e.g. 250 kW / 313 kVA, diesel, 480V 3ph, 24-hr tank',
+  'Fire Alarm Panel': 'e.g. 4 loops, 250 devices, 24V battery 26Ah',
+  'Sprinkler Riser / Valves': 'e.g. 4 in. wet riser, 3 floors',
+  'Fire Pump': 'e.g. 750 GPM @ 100 psi, 60 HP electric',
+  'Fire Extinguisher': 'e.g. 10 lb ABC dry chemical (type + size)',
+  'Fire / Smoke Damper': 'e.g. 24x12 in., 1½-hr, dynamic',
+  'Emergency / Exit Light': 'e.g. LED exit sign, battery 90 min'
+};
 const STATUSES = ['Not started','Installed','Started up','Commissioned','Issue'];
 const STATUS_CLASS = {'Not started':'s-none','Installed':'s-inst','Started up':'s-start','Commissioned':'s-cx','Issue':'s-issue'};
 const TYPE_ALIASES = {
@@ -67,13 +94,31 @@ const TYPE_ALIASES = {
   'ct':'Cooling Tower','cooling tower':'Cooling Tower',
   'hx':'Heat Exchanger','phe':'Heat Exchanger','heat exchanger':'Heat Exchanger','hex':'Heat Exchanger',
   'vrf':'VRF Unit','vrf unit':'VRF Unit','vrv':'VRF Unit','vrf indoor unit':'VRF Unit','vrf outdoor unit':'VRF Unit',
+  'ep':'Electrical Panel','elp':'Electrical Panel','pnl':'Electrical Panel','panel':'Electrical Panel','panelboard':'Electrical Panel','electrical panel':'Electrical Panel','switchboard':'Electrical Panel','swbd':'Electrical Panel','switchgear':'Electrical Panel',
+  'crac':'CRAC / CRAH','crah':'CRAC / CRAH','crac unit':'CRAC / CRAH','crah unit':'CRAC / CRAH','crac / crah':'CRAC / CRAH','computer room ac':'CRAC / CRAH','computer room air handler':'CRAC / CRAH','computer room air conditioner':'CRAC / CRAH',
+  'ups':'UPS','uninterruptible power supply':'UPS','bat':'Battery String / Cabinet','batt':'Battery String / Cabinet','bc':'Battery String / Cabinet','battery':'Battery String / Cabinet','battery string':'Battery String / Cabinet','battery cabinet':'Battery String / Cabinet','battery string / cabinet':'Battery String / Cabinet',
+  'pdu':'PDU','rpp':'PDU','power distribution unit':'PDU',
+  'ats':'Automatic Transfer Switch','xfer':'Automatic Transfer Switch','transfer switch':'Automatic Transfer Switch','automatic transfer switch':'Automatic Transfer Switch','mts':'Automatic Transfer Switch',
+  'gen':'Generator','genset':'Generator','generator':'Generator','emergency generator':'Generator','standby generator':'Generator',
+  'mdp':'Electrical Panel','mcc':'Electrical Panel','motor control center':'Electrical Panel','lp':'Electrical Panel','pp':'Electrical Panel','dp':'Electrical Panel',
+  'facp':'Fire Alarm Panel','fap':'Fire Alarm Panel','fire alarm panel':'Fire Alarm Panel','fire alarm control panel':'Fire Alarm Panel','fire alarm':'Fire Alarm Panel',
+  'sr':'Sprinkler Riser / Valves','spr':'Sprinkler Riser / Valves','riser':'Sprinkler Riser / Valves','sprinkler':'Sprinkler Riser / Valves','sprinkler riser':'Sprinkler Riser / Valves','sprinkler valve':'Sprinkler Riser / Valves','sprinkler riser / valves':'Sprinkler Riser / Valves',
+  'fp':'Fire Pump','fire pump':'Fire Pump','fpump':'Fire Pump',
+  'fe':'Fire Extinguisher','fx':'Fire Extinguisher','fext':'Fire Extinguisher','extinguisher':'Fire Extinguisher','fire extinguisher':'Fire Extinguisher',
+  'fd':'Fire / Smoke Damper','fsd':'Fire / Smoke Damper','fire damper':'Fire / Smoke Damper','smoke damper':'Fire / Smoke Damper','fire / smoke damper':'Fire / Smoke Damper','fire smoke damper':'Fire / Smoke Damper','fire/smoke damper':'Fire / Smoke Damper',
+  'el':'Emergency / Exit Light','elt':'Emergency / Exit Light','exit':'Emergency / Exit Light','exit light':'Emergency / Exit Light','exit sign':'Emergency / Exit Light','emergency light':'Emergency / Exit Light','emergency / exit light':'Emergency / Exit Light','emergency exit light':'Emergency / Exit Light','bug eye':'Emergency / Exit Light',
   'other':'Other'
 };
 const LIFE_DEFAULTS = {
   'AHU': 25, 'RTU': 15, 'Chiller': 25, 'Boiler': 30, 'Pump': 20, 'VAV': 20,
-  'FCU': 20, 'Exhaust Fan': 20, 'Cooling Tower': 20, 'Heat Exchanger': 25, 'VRF Unit': 15, 'Other': 20
+  'FCU': 20, 'Exhaust Fan': 20, 'Cooling Tower': 20, 'Heat Exchanger': 25, 'VRF Unit': 15, 'Other': 20,
+  'Electrical Panel': 30, 'Automatic Transfer Switch': 25, 'Generator': 25, 'CRAC / CRAH': 15, 'UPS': 12, 'Battery String / Cabinet': 5, 'PDU': 20, 'Fire Alarm Panel': 15, 'Sprinkler Riser / Valves': 25, 'Fire Pump': 25, 'Fire Extinguisher': 12, 'Fire / Smoke Damper': 20, 'Emergency / Exit Light': 10
 };
-/* Typical mid-range ASHRAE / industry service lives (years). Prefill only — always overrideable. */
+/* Typical mid-range service lives (years). Prefill only — always overrideable.
+   HVAC types: ASHRAE equipment-life mid-range. Electrical / fire & life safety: industry rules of thumb, not code limits –
+   UPS ~12 (10-15), PDU ~20, CRAC / CRAH ~15 (ASHRAE), battery strings ~5 (VRLA 4-5 yrs; set 15-20 for flooded / wet cells – IEEE 450 / 1188 replace at 80% capacity),
+   ATS ~25 yrs (switch & controller), emergency generator ~25 (NFPA 110 / EGSA; ~20-30), panels ~30 yrs (NEMA / NETA / IEEE gear life 30-40), FACP ~15 (electronics & batteries, NFPA 72), sprinkler valves ~25, fire pump ~25 (NFPA 25),
+   extinguishers ~12 (NFPA 10: 12-yr hydro / replace), fire & smoke dampers ~20, emergency lights ~10 (battery 5-10 yrs, NFPA 101 / 70). */
 const FIELDS = [
   {key:'tag', label:'Tag / Asset ID', aliases:['tag','asset id','assetid','asset tag','tag id','equipment tag','equipment id','unit tag','mark','id']},
   {key:'type', label:'Equipment Type', aliases:['type','equipment type','equipment','equip type','asset type','unit type']},
@@ -242,7 +287,7 @@ function lifeCardHtml(a) {
       <div><div class="life-n">${life != null && isFinite(life) ? esc(life) + ' yrs' : '—'}</div><div class="life-l">Life expectancy</div></div>
       <div class="${tone}"><div class="life-n">${rem == null ? '—' : (rem < 0 ? esc(Math.abs(rem)) + ' yrs over' : rem === 0 ? '0 yrs' : esc(rem) + ' yrs')}</div><div class="life-l">${rem == null ? 'Remaining' : rem < 0 ? 'Past expectancy' : rem === 0 ? 'At end of life' : 'Remaining'}</div></div>
     </div>
-    <p class="muted small" style="margin:8px 0 0">Age updates automatically from install year/date. Defaults for life expectancy follow typical ASHRAE / industry mid-range values and are editable.</p>
+    <p class="muted small" style="margin:8px 0 0">Age updates automatically from install year/date. Defaults for life expectancy follow typical ASHRAE / NFPA / industry mid-range values and are editable.</p>
   </div>`;
 }
 
@@ -867,6 +912,46 @@ const INSP_DEFAULTS = {
     R('Check for leaks at gaskets / connections'), R('Verify control valve operation'), R('Inspect insulation'), R('Check relief valve & air vents', {opt: 1})]},
   'VRF Unit': {freq: 6, items: [R('Clean / replace filters'), R('Clean coils'), R('Check drain pan / condensate pump'), R('Check error codes & alarm history'), R('Check refrigerant pressure', {unit: 'psig', opt: 1}),
     R('Check compressor amps', {unit: 'A', opt: 1}), R('Verify controls / remote controller'), R('Check for unusual noise / vibration'), R('Inspect refrigerant piping insulation')]},
+  /* v2.3.0 electrical + fire & life safety. NFPA references are general guidance only – follow the edition adopted by the AHJ and the owner's program. */
+  'Electrical Panel': {freq: 12, items: [R('Infrared (thermal) scan of connections & breakers under load – NFPA 70B', {unit: '°F rise'}), R('Visual check for heat discoloration, damage, corrosion or moisture'),
+    R('Panel labeling & circuit directory accurate / legible'), R('Working clearance & dedicated space clear (NEC 110.26)'), R('Covers, deadfront & door latches secure; no missing knockouts / blanks'),
+    R('Torque-check lugs & terminations (de-energized, per manufacturer) – NFPA 70B', {opt: 1}), R('Check for unusual noise, odor or buzzing'), R('Check ground / bonding connections', {opt: 1}), R('Verify arc-flash / shock-hazard label present & current', {opt: 1})]},
+  'Automatic Transfer Switch': {freq: 1, items: [R('Monthly transfer test – transfers to emergency & retransfers to normal (NFPA 110)'), R('Record transfer time (normal → emergency)', {unit: 'sec', opt: 1}),
+    R('Indicator lamps – normal / emergency source available & position (lamp test)'), R('Controller settings – time delays, voltage / frequency pickup, exercise timer correct'), R('Exercise timer programmed & last-run logged'),
+    R('Check contacts & connections for heat, pitting or loose lugs – de-energized, per manufacturer', {opt: 1}), R('Infrared (thermal) scan of connections under load – NFPA 70B', {unit: '°F rise', opt: 1}),
+    R('Enclosure clean, labeled & working clearance clear (NEC 110.26)'), R('Check alarm / signal contacts to BAS or annunciator', {opt: 1})]},
+  'Generator': {freq: 1, items: [R('Weekly inspection – generator room clean, no leaks, no alarms (NFPA 110)'), R('Run under load at least 30 min – monthly exercise (≥30% nameplate or per NFPA 110)'), R('Record kW load & run time', {unit: 'kW'}),
+    R('Fuel level & supply valves open; fuel quality tested / polished (annual)', {unit: '%'}), R('Engine oil level & pressure', {unit: 'psi', opt: 1}), R('Coolant level, hoses & radiator condition'), R('Jacket / block heater working – coolant temperature OK', {unit: '°F'}),
+    R('Starting battery, charger & terminals – voltage OK', {unit: 'V'}), R('Belts, hoses & clamps – no cracks or leaks'), R('Exhaust system, muffler & louvers – no leaks, clear outlet'),
+    R('Control panel – no alarms, auto position, e-stop reset'), R('Annual load bank test – 2-hr per NFPA 110 if load <30%', {opt: 1}), R('Transfer switch fed from this generator operated normally', {opt: 1})]},
+  'UPS': {freq: 3, items: [R('Review alarm & status / event log – no active alarms'), R('Record input voltage', {unit: 'V'}), R('Record output voltage', {unit: 'V'}), R('Record load', {unit: '% load'}),
+    R('Bypass status – normal (online, not on static / maintenance bypass)'), R('Fans running, air filters clean / replaced'), R('Cabinet / room temperature within spec', {unit: '°F'}), R('Check capacitor & fan age – replace per manufacturer schedule (typ. 5-7 yrs)', {opt: 1}),
+    R('Date of last battery test / runtime test recorded (note date in comments)'), R('Check for unusual noise, odor or heat'), R('Infrared scan of connections – NFPA 70B', {unit: '°F rise', opt: 1})]},
+  'Battery String / Cabinet': {freq: 3, items: [R('Record string float voltage', {unit: 'V'}), R('Per-jar / cell voltage readings – none outside manufacturer limits (IEEE 1188 / 450)', {unit: 'V'}), R('Internal resistance / impedance per jar – compare to baseline (>20-50% rise = flag)', {unit: 'mΩ'}),
+    R('Ambient room temperature (77 °F ideal)', {unit: '°F'}), R('Jar / negative-terminal temperature – no hot or swollen jars', {unit: '°F'}), R('Visual: corrosion, leaks, swelling or cracked cases / covers'), R('Terminal connections tight – torque check per manufacturer (NFPA 70B)'),
+    R('Spill containment, ventilation & eyewash / PPE in place'), R('Battery age vs. life expectancy reviewed – plan replacement at 80% capacity'), R('Date of last capacity / discharge test recorded', {opt: 1})]},
+  'PDU': {freq: 6, items: [R('Record load – phase A', {unit: 'A'}), R('Record load – phase B', {unit: 'A'}), R('Record load – phase C', {unit: 'A'}), R('Breakers – positions normal, none tripped; branch loading under 80%'),
+    R('Review alarms & display – no active alarms'), R('Infrared scan of connections & breakers under load – NFPA 70B', {unit: '°F rise'}), R('Input / output voltage within tolerance', {unit: 'V', opt: 1}), R('Panel labeling & circuit directory accurate; clearance maintained (NEC 110.26)'), R('Check for unusual noise, odor or heat')]},
+  'CRAC / CRAH': {freq: 3, items: [R('Record supply air temperature', {unit: '°F'}), R('Record return air temperature', {unit: '°F'}), R('Record return air humidity', {unit: '% RH'}), R('Check / replace filters'), R('Inspect belts & tension – adjust or replace'),
+    R('Condensate drain / pump clear; leak detection operating'), R('Check alarms & event log – none active'), R('Humidifier – canister / water quality, drain & operation', {opt: 1}), R('Check fan motor amps', {unit: 'A'}), R('Chilled water valve (CRAH) or compressor / refrigerant (CRAC) operation', {opt: 1}),
+    R('Check for unusual noise / vibration')]},
+  'Fire Alarm Panel': {freq: 3, items: [R('Panel normal – no trouble, supervisory or alarm conditions (NFPA 72)'), R('Review event / trouble history log'), R('Check AC power & standby battery status', {unit: 'V'}),
+    R('Battery date / condition – replace per manufacturer (typ. 4-5 yrs)'), R('Annunciator & display lamps / LEDs working (lamp test)'), R('Verify remote monitoring / central station signal', {opt: 1}),
+    R('Check for impairments – detectors covered, devices disabled'), R('Panel enclosure, labeling & surroundings clear')]},
+  'Sprinkler Riser / Valves': {freq: 1, items: [R('Control valves open, sealed / locked & tamper switch normal (NFPA 25)'), R('Gauges – system / supply pressure normal', {unit: 'psi'}), R('Check for leaks, corrosion or physical damage'),
+    R('Alarm device & waterflow switch / bell in good condition'), R('Main drain test – record static & residual pressure (quarterly / annual)', {unit: 'psi', opt: 1}), R('Backflow preventer / PRV condition', {opt: 1}),
+    R('Riser room heated, accessible & signage / hydraulic placard in place'), R('Spare sprinkler head cabinet stocked', {opt: 1})]},
+  'Fire Pump': {freq: 1, items: [R('Run churn (no-flow) test – weekly per NFPA 25: starts and runs smoothly'), R('Record suction pressure', {unit: 'psig'}), R('Record discharge pressure', {unit: 'psig'}),
+    R('Controller normal – power on, phase OK, no alarms or trouble'), R('Check packing / seal leakage and bearing temperature'), R('Pump room temperature adequate (min. 40 °F) & ventilation OK'),
+    R('Diesel: fuel tank level, battery & coolant (diesel drivers)', {opt: 1}), R('Annual flow test – record flow & pressure vs. rating', {opt: 1}), R('Valves open & room free of storage')]},
+  'Fire Extinguisher': {freq: 1, items: [R('In designated location, visible & unobstructed (NFPA 10)'), R('Pressure gauge in operable (green) range'), R('Inspection tag attached & current'),
+    R('Pull pin & tamper seal intact'), R('Mounting bracket / cabinet secure, correct height'), R('No visible damage, corrosion, leaks or clogged nozzle / hose'), R('Operating instructions facing out & legible'),
+    R('Annual maintenance & 6-yr / 12-yr hydro dates current', {opt: 1})]},
+  'Fire / Smoke Damper': {freq: 12, items: [R('Drop test – damper closes fully (NFPA 80 / 105; at least every 4 yrs, 6 yrs hospitals)'), R('Reset damper & fusible link / actuator after test'),
+    R('Inspect blades, frame & seals free of damage, dirt or obstruction'), R('Access door accessible & labeled'), R('Smoke damper: verify actuator operation & end-switch signal', {opt: 1}),
+    R('Confirm wall / floor penetration firestopping intact', {opt: 1})]},
+  'Emergency / Exit Light': {freq: 1, items: [R('Exit sign / head illuminated – no dark LEDs or damaged lens (NFPA 101)'), R('30-second functional test – lights on battery (monthly)'), R('Charge indicator / pilot light on'),
+    R('90-minute full-duration discharge test (annual)', {opt: 1}), R('Heads aimed correctly & path of egress lit'), R('Fixture secure, not blocked or covered'), R('Battery age / condition – replace if weak', {opt: 1})]},
   'Other': {freq: 12, items: [R('Visual inspection – overall condition'), R('Check for leaks'), R('Check electrical connections'), R('Verify controls / operation'), R('Check for unusual noise / vibration'), R('Clean equipment & area', {opt: 1})]},
 };
 const INSP_FREQS = [[1, 'Monthly'], [2, 'Every 2 months'], [3, 'Quarterly'], [4, 'Every 4 months'], [6, 'Semi-annual'], [12, 'Annual'], [24, 'Every 2 years']];
@@ -1523,6 +1608,13 @@ function demoInspections(assets, t) {
   mkI('B-1', P1, addMonths(t, -2), {notes: 'Combustion looks good.'});
   mkI('CT-1', P1, addMonths(t, -2));
   mkI('RTU-1', P1, addMonths(t, -4), {notes: 'Spring PM.'});
+  mkI('EP-2A3', P1, addMonths(t, -5), {vals: {0: '14'}, notes: 'IR scan clean; max rise 14 °F on L2 lug – within limits.'});
+  mkI('ATS-1', P1, inMonth(8), {vals: {1: '2'}, notes: 'Monthly transfer test OK.'});
+  mkI('GEN-1', P1, inMonth(8), {vals: {2: '85', 3: '88', 4: '62', 6: '122', 7: '13.6'}, notes: '30-minute exercise under load. OK.'});
+  mkI('UPS-1', P1, inMonth(9), {vals: {1: '481', 2: '480', 3: '38'}, notes: 'Quarterly check. Last battery runtime test recorded.'});
+  mkI('BATT-1', P1, inMonth(9), {vals: {0: '545', 1: '13.6', 2: '4.8', 3: '74', 4: '79'}, fail: {2: '3 jars impedance >30% above baseline – schedule capacity test and replacement.'}});
+  mkI('FE-1', P1, inMonth(5), {notes: 'Monthly visual. OK.'});
+  mkI('FE-3', P1, inMonth(5), {fail: {1: 'Gauge needle in the red – pull from service, recharge or replace.'}});
   mkI('EF-1', P1, inMonth(6), {na: [0]});
   mkI('CHWP-1', P1, addMonths(t, -5), {noProof: true}); // older record from before QR sign-off
   mkI('AHU-2', P1, t, {status: 'draft', answered: 6, notes: ''});
@@ -2196,7 +2288,7 @@ async function renderProject(pid) {
     <div class="search"><span>${ICON.search}</span><input id="q" type="search" placeholder="Search tag, model, serial, room, panel…" value="${esc(f.q)}" autocomplete="off" enterkeyhint="search"></div>
     <details class="filters" ${anyAdv ? 'open' : ''}><summary>Filters &amp; sort</summary>
       <div class="grid2">
-        <div class="field"><label>Type</label><select id="fType">${options(TYPES, f.type, 'All types')}</select></div>
+        <div class="field"><label>Type</label><select id="fType"><option value="">All types</option>${typeOptGroups(f.type)}</select></div>
         <div class="field"><label>Building</label><select id="fBldg">${options(uniq(assets, 'building'), f.building, 'All buildings')}</select></div>
         <div class="field"><label>Floor</label><select id="fFloor">${options(uniq(assets, 'floor'), f.floor, 'All floors')}</select></div>
         <div class="field"><label>Power panel</label><select id="fPanel">${options(pnls, f.panel, 'All panels')}${assets.some(a => !a.powerPanel) ? `<option value="${NO_PANEL}" ${f.panel === NO_PANEL ? 'selected' : ''}>No panel recorded</option>` : ''}</select></div>
@@ -2553,7 +2645,7 @@ async function renderAssetForm(pid, aid, q) {
         <div style="display:flex;gap:8px"><input id="f_tag" name="tag" class="tag-input" value="${esc(a.tag)}" placeholder="e.g. AHU-1" required autocapitalize="characters" spellcheck="false">
         <button type="button" class="btn" id="scanIntoTag" aria-label="Scan tag into field" style="flex:0 0 auto;padding:0 14px">${ICON.scan}</button></div></div>
       <div class="grid2">
-        <div class="field"><label for="f_type">Equipment type</label><select id="f_type" name="type"><option value="">Select…</option>${TYPES.map(t => `<option ${a.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="field"><label for="f_type">Equipment type</label><select id="f_type" name="type"><option value="">Select…</option>${typeOptGroups(a.type)}</select></div>
         <div class="field"><label for="f_status">Status</label><select id="f_status" name="status">${STATUSES.map(s => `<option ${(a.status || 'Not started') === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
       </div>
       ${inp('manufacturer', 'Manufacturer', 'list="dl_mfr" placeholder="e.g. Trane, Carrier, York"')}
@@ -2586,14 +2678,15 @@ async function renderAssetForm(pid, aid, q) {
         <div class="field"><label for="f_installDate">Install date <span class="muted">(optional)</span></label>
           <input id="f_installDate" name="installDate" type="date" value="${esc(a.installDate)}"></div>
         <div class="life-preview" id="lifePreview"></div>
+        <p class="notice warn small" id="lifeNote" hidden style="margin:8px 0 0">🔋 Battery age vs. life matters most here. VRLA strings typically last 4–5 years (set 15–20 for flooded / wet cells); plan replacement at 80% capacity (IEEE 450 / 1188).</p>
         <details class="filters" id="ageOverrideDetails" ${a.ageOverride ? 'open' : ''}><summary>Override age manually</summary>
           <div class="field" style="margin-top:8px"><label for="f_ageOverride">Age override (years)</label>
             <input id="f_ageOverride" name="ageOverride" type="number" inputmode="numeric" min="0" max="150" step="1" placeholder="Leave blank to auto-calculate" value="${esc(a.ageOverride)}">
             <p class="muted small" style="margin:6px 0 0">Only fill this if the year is unknown. Clear it to go back to automatic age.</p></div>
         </details>
-        <p class="muted small" style="margin:8px 0 0">Life expectancy prefills from equipment type (ASHRAE mid-range). Age and remaining life update automatically.</p>
+        <p class="muted small" style="margin:8px 0 0">Life expectancy prefills from equipment type (ASHRAE / industry mid-range). Age and remaining life update automatically.</p>
       </div>
-      <div class="card parts-ed-card" style="padding:12px;margin:0 0 14px">
+      <div class="card parts-ed-card" id="partsCard" style="padding:12px;margin:0 0 14px">
         <div class="lbl">Filters &amp; belts</div>
         <p class="muted small" style="margin:0 0 10px">Add each filter size or belt this unit needs and how often it's replaced. Items show on the <b>Parts due</b> list (and home-screen reminder) the month before they're due.</p>
         <div id="partsList"></div>
@@ -2714,7 +2807,12 @@ async function renderAssetForm(pid, aid, q) {
       lifeAuto = true;
     }
   };
-  $('#f_type').onchange = () => { typeAuto = false; applyTypeLife($('#f_type').value); refreshLifePreview(); };
+  const CAP_DEFAULT = $('#f_capacity').getAttribute('placeholder');
+  const syncTypeUi = () => { const t = $('#f_type').value;
+    $('#f_capacity').setAttribute('placeholder', CAPACITY_HINTS[t] || CAP_DEFAULT);
+    $('#lifeNote').hidden = t !== 'Battery String / Cabinet';
+    $('#partsCard').hidden = NO_PARTS_TYPES.includes(t) && !parts.length; };
+  $('#f_type').onchange = () => { typeAuto = false; applyTypeLife($('#f_type').value); refreshLifePreview(); syncTypeUi(); };
   $('#f_lifeExpectancy').oninput = () => { lifeAuto = false; refreshLifePreview(); };
   $('#f_installYear').oninput = refreshLifePreview;
   $('#f_ageOverride').oninput = refreshLifePreview;
@@ -2728,12 +2826,14 @@ async function renderAssetForm(pid, aid, q) {
       const g = guessTypeFromTag(e.target.value);
       $('#f_type').value = g;
       if (g) applyTypeLife(g);
+      syncTypeUi();
     }
   };
   if (a.type && !a.lifeExpectancy) applyTypeLife(a.type);
   refreshLifePreview();
+  setTimeout(syncTypeUi, 0); // after the parts list has rendered
   $('#scanIntoTag').onclick = () => openScanner(pid, text => { $('#f_tag').value = normTag(extractTag(text)); $('#f_tag').dispatchEvent(new Event('input')); dirty = true; });
-  if (isNew && !a.tag) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) $('#f_tag').focus(); }, 50);
+  if (isNew && !a.tag) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) { const ft = $('#f_tag'); if (ft) ft.focus(); } }, 50);
   const cancel = $('#bCancel'); if (cancel) cancel.onclick = async () => { if (!dirty || await confirmBox('Discard changes?', 'Your edits will be lost.', 'Discard', true)) go(back); };
 
   async function save(next) {
@@ -3349,6 +3449,47 @@ function demoData() {
   A(P1, {tag: 'RTU-1', manufacturer: 'Horizon Rooftop (sample)', model: 'HR-10G', serial: 'DEMO-RTU1-9045', capacity: '10 tons, gas heat', building: 'MOB', floor: 'Roof', room: 'Roof – over lobby', areaServed: 'Main lobby',
     controlledBy: 'Standalone thermostat', powerPanel: '4HA', breaker: '37,39,41', voltage: '460V/3ph', disconnect: 'Unit-mounted', installYear: String(Y - 16), status: 'Started up',
     parts: [F('20x25x2 MERV 13', 4, 3, 1, 10), B('A-48', 1, 6, 3, 10)]});
+  // Electrical + fire & life safety (v2.3.0)
+  const fl = {building: 'MOB'};
+  A(P1, {tag: 'GEN-1', type: 'Generator', manufacturer: 'Summit Power Systems (sample)', model: 'SP-250D', serial: 'DEMO-GEN1-1180', capacity: '250 kW standby, diesel, 480V 3ph, 24-hr sub-base tank', ...fl, floor: 'Roof', room: 'Generator yard – east', areaServed: 'Life safety & critical loads',
+    controlledBy: 'Generator controller / ATS-1 start signal', powerPanel: '', voltage: '480V/3ph', disconnect: 'Gen breaker at unit', installYear: String(Y - 11), status: 'Commissioned'});
+  A(P1, {tag: 'ATS-1', type: 'Automatic Transfer Switch', manufacturer: 'Summit Power Systems (sample)', model: 'SP-ATS-400', serial: 'DEMO-ATS1-6620', capacity: '400A, 4-pole, open transition, 480V 3ph', ...fl, floor: 'B', room: 'Electrical Room B-02', areaServed: 'Emergency / life-safety branch',
+    fedFrom: 'MDP-1, GEN-1', controlledBy: 'ATS controller (exercise timer)', powerPanel: 'MDP-1', breaker: '4,6,8', voltage: '480V/3ph', disconnect: 'Normal & emergency breakers', installYear: String(Y - 11), status: 'Commissioned'});
+  A(P1, {tag: 'MDP-1', type: 'Electrical Panel', manufacturer: 'Keystone Power (sample)', model: 'KS-MDP-800', serial: 'DEMO-MDP1-2210', capacity: '800A main, switchboard, 480Y/277V 3ph', ...fl, floor: 'B', room: 'Electrical Room B-02', areaServed: 'Whole building',
+    fedFrom: 'UTILITY XFMR', controlledBy: '', powerPanel: '', breaker: '', voltage: '480V/3ph', disconnect: 'Main breaker', installYear: String(Y - 14), status: 'Commissioned'});
+  A(P1, {tag: 'EP-2A3', type: 'Electrical Panel', manufacturer: 'Keystone Power (sample)', model: 'KS-NQ42', serial: 'DEMO-EP2A3-7781', capacity: '225A panelboard, 42 circuits, 208Y/120V 3ph', ...fl, floor: '2', room: 'Electrical Closet 2E', areaServed: 'Floor 2 HVAC controls & receptacles',
+    fedFrom: 'MDP-1', controlledBy: '', powerPanel: 'MDP-1', breaker: '20,22,24', voltage: '208V/3ph', disconnect: 'Main breaker in panel', installYear: String(Y - 6), status: 'Commissioned'});
+  A(P1, {tag: 'MCC-1', type: 'Electrical Panel', manufacturer: 'Keystone Power (sample)', model: 'KS-MCC6', serial: 'DEMO-MCC1-3304', capacity: '6-bucket motor control center, 480V 3ph', ...fl, floor: 'B', room: 'Central Plant B-01', areaServed: 'Chiller & tower pumps',
+    fedFrom: 'MDP-1', powerPanel: 'MDP-1', breaker: '1,3,5', voltage: '480V/3ph', disconnect: 'Main lugs', installYear: String(Y - 12), status: 'Started up'});
+  A(P1, {tag: 'FACP-1', type: 'Fire Alarm Panel', manufacturer: 'Beacon Fire Systems (sample)', model: 'BF-3000', serial: 'DEMO-FACP1-5512', capacity: '2 loops, 180 devices, 26Ah batteries', ...fl, floor: '1', room: 'Fire Control Room 1-04', areaServed: 'Whole building',
+    fedFrom: 'EP-2A3', controlledBy: 'Central-station monitoring', powerPanel: 'EP-2A3', breaker: '11', voltage: '120V/1ph', disconnect: 'Red-labeled breaker', installYear: String(Y - 9), status: 'Commissioned'});
+  A(P1, {tag: 'SR-1', type: 'Sprinkler Riser / Valves', manufacturer: 'Aegis Sprinkler (sample)', model: 'AS-WET-6', serial: 'DEMO-SR1-9902', capacity: '6 in. wet riser, 3 floors', ...fl, floor: '1', room: 'Riser Room 1-02', areaServed: 'Floors 1-3 wet system',
+    controlledBy: 'Tamper & flow switches to FACP-1', installYear: String(Y - 14), status: 'Commissioned'});
+  A(P1, {tag: 'FP-1', type: 'Fire Pump', manufacturer: 'Aegis Sprinkler (sample)', model: 'AS-FP750E', serial: 'DEMO-FP1-4407', capacity: '750 GPM @ 100 psi, 75 HP electric', ...fl, floor: 'B', room: 'Fire Pump Room B-03', areaServed: 'Sprinkler & standpipe',
+    fedFrom: 'MDP-1', controlledBy: 'Fire pump controller FPC-1', powerPanel: 'MDP-1', breaker: '7,9,11', voltage: '480V/3ph', disconnect: 'Controller disconnect', installYear: String(Y - 14), status: 'Commissioned'});
+  [['FE-1', 'Lobby', 'Main lobby', '10 lb ABC dry chemical', 7], ['FE-2', 'B', 'Central Plant B-01', '20 lb ABC dry chemical', 3], ['FE-3', '2', 'Corridor 2-W', '5 lb CO2 (electrical room)', 11]].forEach(([tg, f, rm, cap, age], i) =>
+    A(P1, {tag: tg, type: 'Fire Extinguisher', manufacturer: 'Beacon Fire Systems (sample)', model: 'BF-ABC' + (i + 1), serial: `DEMO-${tg}-60${i}1`, capacity: cap, ...fl, floor: f, room: rm, areaServed: rm, installYear: String(Y - age), status: 'Commissioned',
+      notes: i === 2 ? 'Gauge reads low – recharge or replace.' : ''}));
+  A(P1, {tag: 'FSD-2-1', type: 'Fire / Smoke Damper', manufacturer: 'Aegis Sprinkler (sample)', model: 'AS-CSD-1', serial: 'DEMO-FSD21-1180', capacity: '24x12 in., 1½-hr combination fire/smoke', ...fl, floor: '2', room: 'Corridor 2-E ceiling', areaServed: 'Corridor rated wall',
+    fedFrom: 'AHU-2', controlledBy: 'FACP-1 relay', powerPanel: 'EP-2A3', breaker: '15', voltage: '120V/1ph', disconnect: 'Actuator plug', installYear: String(Y - 6), status: 'Installed'});
+  A(P1, {tag: 'EL-1', type: 'Emergency / Exit Light', manufacturer: 'Beacon Fire Systems (sample)', model: 'BF-EXIT2', serial: 'DEMO-EL1-7305', capacity: 'LED exit / emergency combo, 90-min battery', ...fl, floor: '1', room: 'Stair A landing', areaServed: 'Egress path',
+    powerPanel: 'EP-2A3', breaker: '3', voltage: '120V/1ph', installYear: String(Y - 8), status: 'Commissioned'});
+  // Data-center / critical power (v2.3.0)
+  const dc = {building: 'MOB', floor: 'B', room: 'Data Room B-05'};
+  A(P1, {tag: 'UPS-1', type: 'UPS', manufacturer: 'Meridian Power (sample)', model: 'MP-500D', serial: 'DEMO-UPS1-3318', capacity: '500 kVA / 450 kW double-conversion, 15 min runtime', ...dc, areaServed: 'Data room critical load',
+    fedFrom: 'ATS-1', controlledBy: 'UPS network card / BAS', powerPanel: 'MDP-1', breaker: '10,12,14', voltage: '480V/3ph', disconnect: 'Input & bypass breakers', installYear: String(Y - 8), status: 'Commissioned',
+    parts: [F('12x24x2 MERV 8 (fan filter)', 2, 6, 2, 12)]});
+  A(P1, {tag: 'BATT-1', type: 'Battery String / Cabinet', manufacturer: 'Meridian Power (sample)', model: 'MP-VRLA100', serial: 'DEMO-BATT1-8840', capacity: '40 x 12V VRLA 100Ah, 480V string (2 cabinets)', ...dc, areaServed: 'UPS-1 battery string',
+    fedFrom: 'UPS-1', controlledBy: 'UPS-1 charger / battery monitor', voltage: '480VDC', disconnect: 'Battery breaker', installYear: String(Y - 6), status: 'Issue',
+    notes: 'ISSUE: 3 jars show impedance >30% above baseline. Capacity test and replacement budget requested.'});
+  A(P1, {tag: 'PDU-1', type: 'PDU', manufacturer: 'Meridian Power (sample)', model: 'MP-PDU225', serial: 'DEMO-PDU1-5509', capacity: '225 kVA, 480V in / 208Y/120V out, 42 poles', ...dc, areaServed: 'Server row A',
+    fedFrom: 'UPS-1', controlledBy: 'PDU display / BAS', powerPanel: 'UPS-1', breaker: 'Output', voltage: '208V/3ph', disconnect: 'Input breaker', installYear: String(Y - 8), status: 'Commissioned'});
+  A(P1, {tag: 'CRAH-1', type: 'CRAC / CRAH', manufacturer: 'Coolfield (sample)', model: 'CF-CH30', serial: 'DEMO-CRAH1-2271', capacity: '30 ton chilled-water CRAH, 12,000 CFM', ...dc, areaServed: 'Server row A cold aisle',
+    fedFrom: 'CHWP-1', controlledBy: 'CRAH controller / BAS', powerPanel: 'EP-2A3', breaker: '30,32,34', voltage: '208V/3ph', disconnect: 'Unit-mounted', installYear: String(Y - 9), status: 'Commissioned',
+    parts: [F('24x24x4 MERV 11', 6, 3, 1, 18), B('A-52', 2, 6, 3, 18)]});
+  A(P1, {tag: 'CRAC-1', type: 'CRAC / CRAH', manufacturer: 'Coolfield (sample)', model: 'CF-DX20', serial: 'DEMO-CRAC1-2272', capacity: '20 ton DX CRAC, 8,000 CFM, humidifier', ...dc, areaServed: 'Server row B',
+    fedFrom: 'PDU-1', controlledBy: 'CRAC controller / leak detection', powerPanel: 'PDU-1', breaker: '12', voltage: '208V/3ph', disconnect: 'Unit-mounted', installYear: String(Y - 12), status: 'Commissioned',
+    parts: [F('24x24x4 MERV 11', 4, 3, 2, 18), B('A-48', 2, 6, 5, 18)]});
   // Second, smaller sample project
   for (let i = 1; i <= 4; i++) A(P2, {tag: `RTU-${i}`, manufacturer: 'Horizon Rooftop (sample)', model: i < 3 ? 'HR-7G' : 'HR-12G', serial: `DEMO-S-RTU${i}-81${i}0`, capacity: i < 3 ? '7.5 tons, gas heat' : '12.5 tons, gas heat',
     building: 'Main', floor: 'Roof', room: `Roof – wing ${'ABCD'[i - 1]}`, areaServed: ['Classrooms 101-108', 'Classrooms 109-116', 'Gymnasium', 'Cafeteria / kitchen'][i - 1],

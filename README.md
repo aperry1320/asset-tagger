@@ -1,12 +1,21 @@
-# Asset Tagger (v2.2.0)
+# Asset Tagger (v2.3.0)
 
 **Showcase page:** https://aperry1320.github.io/asset-tagger/demo/ ·
 **Live demo with sample data:** https://aperry1320.github.io/asset-tagger/?demo=1
 
 Offline-first, mobile-first web app for tagging HVAC / mechanical equipment on job sites
-(AHUs, RTUs, chillers, boilers, pumps, VAVs, FCUs, exhaust fans, cooling towers, heat exchangers, VRF units…).
+(AHUs, RTUs, chillers, boilers, pumps, VAVs, FCUs, exhaust fans, cooling towers, heat exchangers, VRF units…) plus electrical panels and fire & life safety equipment.
 
 Plain static files, no build step. Since v2.0, sign-in, roles and team sync use Supabase (see below); data is cached in the phone's browser (IndexedDB) so it works offline.
+
+## Electrical + fire & life safety types (v2.3.0)
+Thirteen new equipment types (25 in all), grouped in the type picker under **HVAC & mechanical / Electrical & critical power / Fire & life safety / Other**:
+Electrical Panel (panelboards, switchboards, MCC), Automatic Transfer Switch (ATS), Generator (emergency / standby, NFPA 110), UPS, Battery String / Cabinet, PDU, CRAC / CRAH (data-center cooling – keeps Filters & belts), Fire Alarm Panel (FACP), Sprinkler Riser / Valves, Fire Pump, Fire Extinguisher,
+Fire / Smoke Damper, Emergency / Exit Light. Each has a default inspection checklist (editable like the others), a typical life
+(battery strings 5 yrs – VRLA 4–5, set 15–20 for wet cells – UPS 12, PDU 20, CRAC/CRAH 15, panels 30, ATS 25, generator 25, FACP 15, sprinkler 25, fire pump 25, extinguisher 12, dampers 20, emergency lights 10), tag-prefix recognition (EP-, MDP-, MCC-, ATS-, GEN-, UPS-, BATT-, PDU-, CRAH-, CRAC-, FACP-, SR-, FP-, FE-, FSD-, EL-…) and sample assets in demo mode.
+Checklist wording references NFPA 70B, 72, 25, 10, 80/105 and 101 as **general guidance only** – follow the edition your AHJ adopts.
+Same fields as every other type (capacity/size, voltage/phase, fed from, power panel…); the Filters & belts card is hidden for the electrical / fire types (kept for UPS and CRAC / CRAH).
+Electrical panels, ATSs and generators can be picked as a "Fed from" source like any tag (e.g. ATS-1 fed from MDP-1, GEN-1). No database change: equipment type is a free-text column.
 
 ## QR-verified sign-off (v2.1.0)
 - Completing an inspection and marking a filter/belt **Replaced** are locked until the user scans **that asset's** QR tag
