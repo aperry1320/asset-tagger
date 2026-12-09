@@ -3,17 +3,31 @@
 //   god   – any role, any site, delete users
 //   admin – may only add Techs (DB role 'user') to sites they administer, and remove them again
 // (v2.2: the app shows role 'user' as "Tech").
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 
-const cors = {
-  "Access-Control-Allow-Origin": "*",
+// v5 (security review): CORS limited to the app's own origin (+ localhost for testing), invite links may only point
+// back into the app, ids/emails validated, and an Admin no longer learns another account's role.
+const APP_ORIGIN = "https://aperry1320.github.io";
+const APP_URL = APP_ORIGIN + "/asset-tagger/";
+const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SITE_ID = /^[A-Za-z0-9._:-]{1,100}$/;
+const corsFor = (origin: string | null) => ({
+  "Access-Control-Allow-Origin": origin && (origin === APP_ORIGIN || LOCAL.test(origin)) ? origin : APP_ORIGIN,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Vary": "Origin",
+});
+const safeRedirect = (r: unknown) => {
+  if (r === undefined || r === null || r === "") return APP_URL;
+  const s = String(r);
+  try { const u = new URL(s); if (u.origin === APP_ORIGIN && u.pathname.startsWith("/asset-tagger/")) return s; } catch { /* fall through */ }
+  return null;
 };
-const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
-const APP_URL = "https://aperry1320.github.io/asset-tagger/";
 
 Deno.serve(async (req) => {
+  const cors = corsFor(req.headers.get("Origin"));
+  const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
   const url = Deno.env.get("SUPABASE_URL")!;
@@ -26,6 +40,7 @@ Deno.serve(async (req) => {
   const isGod = me.role === "god";
 
   let body: any; try { body = await req.json(); } catch { return json({ error: "Bad JSON" }, 400); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Bad request" }, 400);
   const action = body.action || "invite";
 
   const adminsSite = async (sid: string) => {
@@ -36,14 +51,14 @@ Deno.serve(async (req) => {
 
   if (action === "delete") {
     if (!isGod) return json({ error: "Only God can delete accounts" }, 403);
-    if (!body.user_id || body.user_id === me.id) return json({ error: "Bad user" }, 400);
+    if (!UUID.test(String(body.user_id || "")) || body.user_id === me.id) return json({ error: "Bad user" }, 400);
     const { error } = await admin.auth.admin.deleteUser(body.user_id);
     return error ? json({ error: error.message }, 400) : json({ ok: true });
   }
 
   if (action === "unassign") {
     const sid = String(body.site_id || ""), uid = String(body.user_id || "");
-    if (!sid || !uid) return json({ error: "Bad request" }, 400);
+    if (!SITE_ID.test(sid) || !UUID.test(uid)) return json({ error: "Bad request" }, 400);
     if (!(await adminsSite(sid))) return json({ error: "You don't manage that site" }, 403);
     const { error } = await admin.from("site_members").delete().eq("site_id", sid).eq("user_id", uid);
     return error ? json({ error: error.message }, 400) : json({ ok: true });
@@ -55,12 +70,15 @@ Deno.serve(async (req) => {
   const site = body.site_id ? String(body.site_id) : "";
   const fullName = String(body.full_name || "").trim().slice(0, 120);
   const password = body.password ? String(body.password) : "";
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Enter a valid email" }, 400);
+  if (email.length > 254 || !/^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;]+$/.test(email)) return json({ error: "Enter a valid email" }, 400);
+  if (site && !SITE_ID.test(site)) return json({ error: "Bad site" }, 400);
+  const redirectTo = safeRedirect(body.redirect_to);
+  if (!redirectTo) return json({ error: "Bad redirect" }, 400);
   if (!["god", "admin", "user"].includes(role)) return json({ error: "Bad role" }, 400);
   if (!isGod && role !== "user") return json({ error: "Admins can only add Techs" }, 403);
   if (!isGod && !site) return json({ error: "Choose one of your sites" }, 400);
   if (site && !(await adminsSite(site))) return json({ error: "You don't manage that site" }, 403);
-  if (password && password.length < 8) return json({ error: "Temporary password must be at least 8 characters" }, 400);
+  if (password && (password.length < 8 || password.length > 72)) return json({ error: "Temporary password must be 8 to 72 characters" }, 400);
 
   // Existing account?
   let { data: prof } = await admin.from("profiles").select("id,role,email").eq("email", email).maybeSingle();
@@ -68,7 +86,7 @@ Deno.serve(async (req) => {
   if (!prof) {
     let res;
     if (password) res = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
-    else res = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: body.redirect_to || APP_URL, data: { full_name: fullName } });
+    else res = await admin.auth.admin.inviteUserByEmail(email, { redirectTo, data: { full_name: fullName } });
     if (res.error) return json({ error: res.error.message }, 400);
     created = true; emailed = !password;
     const id = res.data.user!.id;
@@ -90,5 +108,6 @@ Deno.serve(async (req) => {
     const { error } = await admin.from(table).upsert({ site_id: site, user_id: prof.id }, { onConflict: "site_id,user_id", ignoreDuplicates: true });
     if (error) return json({ error: error.message }, 400);
   }
-  return json({ ok: true, user_id: prof.id, created, emailed, role: newRole });
+  // Only God is told an existing account's role; an Admin just learns the person was added.
+  return json(isGod ? { ok: true, user_id: prof.id, created, emailed, role: newRole } : { ok: true, user_id: prof.id, created, emailed });
 });
