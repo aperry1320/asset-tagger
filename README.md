@@ -8,6 +8,14 @@ Offline-first, mobile-first web app for tagging HVAC / mechanical equipment on j
 
 Plain static files, no build step. Since v2.0, sign-in, roles and team sync use Supabase (see below); data is cached in the phone's browser (IndexedDB) so it works offline.
 
+## Security (v2.3.1)
+- Every table has row-level security: people only see the sites they are assigned to; logged-out visitors see nothing. Admins only see people who share one of their sites.
+- Roles can only be changed by the God account (enforced in the database and in the `manage-users` function). QR sign-off proof is stamped with the signed-in account by the database.
+- Photos bucket is private, limited to images (10 MB), and scoped to the site folder.
+- The app page has a Content-Security-Policy (scripts only from this site; network only to this Supabase project). All vendor libraries are self-hosted (no CDNs).
+- The browser only holds the publishable key; the service-role key lives only inside the edge function's environment.
+- Dashboard settings to keep on: Site URL = `https://aperry1320.github.io/asset-tagger/`, sign-ups off (invite only), leaked-password protection on, minimum password length 8+.
+
 ## Electrical + fire & life safety types (v2.3.0)
 Thirteen new equipment types (25 in all), grouped in the type picker under **HVAC & mechanical / Electrical & critical power / Fire & life safety / Other**:
 Electrical Panel (panelboards, switchboards, MCC), Automatic Transfer Switch (ATS), Generator (emergency / standby, NFPA 110), UPS, Battery String / Cabinet, PDU, CRAC / CRAH (data-center cooling – keeps Filters & belts), Fire Alarm Panel (FACP), Sprinkler Riser / Valves, Fire Pump, Fire Extinguisher,

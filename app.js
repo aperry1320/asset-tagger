@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -440,7 +440,13 @@ async function shareOrDownload(blob, name, share) {
 }
 const canShareFiles = () => { try { return !!(navigator.canShare && navigator.canShare({files: [new File(['x'], 'x.txt', {type: 'text/plain'})]})); } catch (e) { return false; } };
 function blobToDataURL(blob) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); }); }
-async function dataURLToBlob(d) { return (await fetch(d)).blob(); }
+async function dataURLToBlob(d) { // decoded by hand (no fetch of data: URLs, so the Content-Security-Policy can stay strict)
+  const m = /^data:([^;,]*)((?:;[^;,]*)*?)(;base64)?,([\s\S]*)$/.exec(String(d || ''));
+  if (!m) throw new Error('Bad data URL');
+  const raw = m[3] ? atob(m[4].replace(/\s+/g, '')) : decodeURIComponent(m[4]);
+  const u = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i) & 255;
+  return new Blob([u], {type: m[1] || ''});
+}
 async function resizeImage(file, max = 1600, quality = 0.82) {
   const url = URL.createObjectURL(file);
   try {
