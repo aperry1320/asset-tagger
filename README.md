@@ -1,4 +1,4 @@
-# Asset Tagger (v2.4.0)
+# Asset Tagger (v2.4.1)
 
 **Homepage:** https://asset-tagger.com/ ·
 **App (sign in):** https://asset-tagger.com/app/ ·
@@ -6,6 +6,11 @@
 **Showcase page:** https://asset-tagger.com/demo/
 
 (The old address https://aperry1320.github.io/asset-tagger/ forwards to https://asset-tagger.com/. `www.asset-tagger.com` forwards too.)
+
+## What changed in v2.4.1 (video in the hero)
+- The demo video now sits **in the hero, on the right** (it replaced the phone screenshot), labelled "See it in action", so it is on the first screen on desktop and starts just below the buttons on phones. The poster, `preload="none"` and the transcript are unchanged; the video appears only once.
+- New **Watch the Video** button in the hero (next to Try the Demo and Sign In) scrolls to the video and starts playing it. If the browser blocks playback with sound, the visitor just taps play.
+- How It Works keeps a "Watch the video walkthrough" link instead of a second player. A "Video" link was added to the top menu.
 
 ## What changed in v2.4.0 (company homepage)
 - **`/` is now the company homepage** (`index.html`, `home.css`, `home.js`): what Asset Tagger does, a 5-step "How it works" with real app screenshots and equipment photos, the narrated demo video (`media/`), equipment covered, services (no prices), a founder note, and an email contact. **Sign In** goes to `/app/`; **Try the Demo** goes to `/app/?demo=1`.

@@ -10,3 +10,21 @@
   route();
   window.addEventListener('hashchange', route);
 })();
+
+(function () {
+  // "Watch the Video" links: scroll to the video under the hero and start it (with sound; if the browser blocks that, the visitor taps play).
+  function init() {
+  var links = document.querySelectorAll('a[href="#video"]');
+  for (var i = 0; i < links.length; i++) links[i].addEventListener('click', function (e) {
+    var sec = document.getElementById('video'), v = sec && sec.querySelector('video');
+    if (!sec || !v) return;
+    e.preventDefault();
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    sec.scrollIntoView({behavior: reduce ? 'auto' : 'smooth', block: 'start'});
+    if (history.replaceState) history.replaceState(null, '', '#video');
+    var p = v.play();
+    if (p && p.then) p.then(function () { v.focus({preventScroll: true}); }, function () { /* autoplay blocked: controls are visible */ });
+  });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
