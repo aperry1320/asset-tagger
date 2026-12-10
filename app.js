@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -1633,7 +1633,13 @@ function demoInspections(assets, t) {
    back. Conflicts: last write wins (whole record). Demo mode never loads any of this. */
 const SB_URL = 'https://xqbptmdhppabqdoyhpdh.supabase.co';
 const SB_KEY = 'sb_publishable_C7SrxDyP2qTDWDrwPaA-5w_YFRfr3XT'; // publishable (public) key – safe in the client; RLS protects data
-const APP_URL = 'https://aperry1320.github.io/asset-tagger/';
+// Where this copy of the app is served from (works at /asset-tagger/ on github.io and at / on asset-tagger.com).
+const APP_URL = (() => {
+  const u = new URL(location.href); u.search = ''; u.hash = '';
+  u.pathname = u.pathname.replace(/[^\/]*\.[^\/]*$/, ''); // drop a file name such as index.html
+  if (!u.pathname.endsWith('/')) u.pathname += '/';
+  return u.href;
+})();
 const AUTH_HASH = /access_token=|error_description=|error_code=/.test(location.hash) ? location.hash : '';
 const ROLE_LABEL = {god: 'God (setup)', admin: 'Admin (site manager)', user: 'Tech'}; // DB value 'user' = Tech
 const Cloud = {

@@ -1,7 +1,10 @@
-# Asset Tagger (v2.3.0)
+# Asset Tagger (v2.3.2)
 
-**Showcase page:** https://aperry1320.github.io/asset-tagger/demo/ ·
-**Live demo with sample data:** https://aperry1320.github.io/asset-tagger/?demo=1
+**App:** https://asset-tagger.com/ ·
+**Showcase page:** https://asset-tagger.com/demo/ ·
+**Live demo with sample data:** https://asset-tagger.com/?demo=1
+
+(The old address https://aperry1320.github.io/asset-tagger/ forwards to https://asset-tagger.com/ once the custom domain is set in GitHub Pages.)
 
 Offline-first, mobile-first web app for tagging HVAC / mechanical equipment on job sites
 (AHUs, RTUs, chillers, boilers, pumps, VAVs, FCUs, exhaust fans, cooling towers, heat exchangers, VRF units…) plus electrical panels and fire & life safety equipment.
@@ -14,7 +17,7 @@ Plain static files, no build step. Since v2.0, sign-in, roles and team sync use 
 - Photos bucket is private, limited to images (10 MB), and scoped to the site folder.
 - The app page has a Content-Security-Policy (scripts only from this site; network only to this Supabase project). All vendor libraries are self-hosted (no CDNs).
 - The browser only holds the publishable key; the service-role key lives only inside the edge function's environment.
-- Dashboard settings to keep on: Site URL = `https://aperry1320.github.io/asset-tagger/`, sign-ups off (invite only), leaked-password protection on, minimum password length 8+.
+- Dashboard settings to keep on: Site URL = `https://asset-tagger.com/` (and keep `https://aperry1320.github.io/asset-tagger/` in the Redirect URLs list), sign-ups off (invite only), leaked-password protection on, minimum password length 8+.
 
 ## Electrical + fire & life safety types (v2.3.0)
 Thirteen new equipment types (25 in all), grouped in the type picker under **HVAC & mechanical / Electrical & critical power / Fire & life safety / Other**:

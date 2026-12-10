@@ -7,13 +7,16 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 
 // v5 (security review): CORS limited to the app's own origin (+ localhost for testing), invite links may only point
 // back into the app, ids/emails validated, and an Admin no longer learns another account's role.
+// v6 (custom domain): the app is moving to https://asset-tagger.com (www redirects there). The old github.io address
+// stays allowed so nothing breaks during and after the switch.
 const APP_ORIGIN = "https://aperry1320.github.io";
 const APP_URL = APP_ORIGIN + "/asset-tagger/";
+const NEW_ORIGINS = ["https://asset-tagger.com", "https://www.asset-tagger.com"];
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SITE_ID = /^[A-Za-z0-9._:-]{1,100}$/;
 const corsFor = (origin: string | null) => ({
-  "Access-Control-Allow-Origin": origin && (origin === APP_ORIGIN || LOCAL.test(origin)) ? origin : APP_ORIGIN,
+  "Access-Control-Allow-Origin": origin && (origin === APP_ORIGIN || NEW_ORIGINS.includes(origin) || LOCAL.test(origin)) ? origin : APP_ORIGIN,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Vary": "Origin",
@@ -21,7 +24,11 @@ const corsFor = (origin: string | null) => ({
 const safeRedirect = (r: unknown) => {
   if (r === undefined || r === null || r === "") return APP_URL;
   const s = String(r);
-  try { const u = new URL(s); if (u.origin === APP_ORIGIN && u.pathname.startsWith("/asset-tagger/")) return s; } catch { /* fall through */ }
+  try {
+    const u = new URL(s);
+    if (u.origin === APP_ORIGIN && u.pathname.startsWith("/asset-tagger/")) return s;
+    if (NEW_ORIGINS.includes(u.origin)) return s; // served from the root of the custom domain
+  } catch { /* fall through */ }
   return null;
 };
 
