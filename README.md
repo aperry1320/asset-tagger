@@ -1,10 +1,19 @@
-# Asset Tagger (v2.3.2)
+# Asset Tagger (v2.4.0)
 
-**App:** https://asset-tagger.com/ ·
-**Showcase page:** https://asset-tagger.com/demo/ ·
-**Live demo with sample data:** https://asset-tagger.com/?demo=1
+**Homepage:** https://asset-tagger.com/ ·
+**App (sign in):** https://asset-tagger.com/app/ ·
+**Live demo with sample data (no account):** https://asset-tagger.com/app/?demo=1 ·
+**Showcase page:** https://asset-tagger.com/demo/
 
-(The old address https://aperry1320.github.io/asset-tagger/ forwards to https://asset-tagger.com/ once the custom domain is set in GitHub Pages.)
+(The old address https://aperry1320.github.io/asset-tagger/ forwards to https://asset-tagger.com/. `www.asset-tagger.com` forwards too.)
+
+## What changed in v2.4.0 (company homepage)
+- **`/` is now the company homepage** (`index.html`, `home.css`, `home.js`): what Asset Tagger does, a 5-step "How it works" with real app screenshots and equipment photos, the narrated demo video (`media/`), equipment covered, services (no prices), a founder note, and an email contact. **Sign In** goes to `/app/`; **Try the Demo** goes to `/app/?demo=1`.
+- **The app moved to `/app/`** (`app/index.html`, `app/app.js`, `app/styles.css`, `app/sw.js`, `app/manifest.webmanifest`, `app/vendor/`). It has its own service worker (scope `/app/`, cache `asset-tagger-app-v…`) and manifest (`start_url` is the app, so installed home-screen apps open the app, not the homepage). Browser storage is per site address, not per path, so existing data, sign-ins and offline queues carry over.
+- **Old links keep working.** `home.js` (loaded first on the homepage) instantly forwards to `/app/` when the address has `demo=1`, `local=1`, `code=`, auth parameters (`access_token`, `type=`, `error…`) in the query or hash, a scanned label link (`#/…`), or when it is opened as an installed home-screen app. The query and hash are kept. So flyer QR codes (`/?demo=1`), printed "Link" labels, and password-reset / invite emails still land in the app.
+- **Old service worker retired.** The root `sw.js` is now a clean-up worker: it deletes the old root caches and unregisters itself, so returning visitors get the new homepage (the first visit after the update may still show the old app once; the next visit shows the homepage).
+- `manage-users` edge function v7: default invite/reset destination is `https://asset-tagger.com/app/`. CORS allow-list unchanged.
+- The homepage has its own strict Content-Security-Policy (no inline scripts; media only from this site).
 
 Offline-first, mobile-first web app for tagging HVAC / mechanical equipment on job sites
 (AHUs, RTUs, chillers, boilers, pumps, VAVs, FCUs, exhaust fans, cooling towers, heat exchangers, VRF units…) plus electrical panels and fire & life safety equipment.
@@ -58,7 +67,7 @@ Electrical panels, ATSs and generators can be picked as a "Fed from" source like
 | Maintenance | Inspections, QR sign-off, filters/belts replaced, reopen/delete completed inspections | Same as God | Inspections, QR sign-off, filters/belts replaced, mark deficiencies resolved. Can't reopen/delete a completed inspection |
 | Equipment notes | Add; edit/delete anyone's | Add; delete own | Add; delete own |
 
-* **One permission map** (`PERMS` in `app.js`) drives every button: hidden or shown with a short 🔒 reason ("Status: God only").
+* **One permission map** (`PERMS` in `app/app.js`) drives every button: hidden or shown with a short 🔒 reason ("Status: God only").
 * **Enforced on the server too** (migration `20261201000002_role_permissions.sql`): asset insert/delete, site delete, all-sites templates and nameplate photos are God-only by RLS. A `BEFORE UPDATE` trigger (`private.guard_asset_write`) merges what a non-God user sent into the stored asset field by field: Admins can change only the per-unit procedure (`inspExtra`, `inspFreq`, `inspOwn`), Techs/Admins can change filter/belt *replaced* dates + scan proof, inspections and notes are merged by id (newest wins; Techs can't change completed inspections except resolving deficiencies), new notes are stamped with the writer's real name/id, and only the author or God can delete a note. Anything else is quietly put back to the server copy – the app shows "Some edits to AHU-1 need God – they were undone. Your maintenance and notes were saved.".
 * **Offline**: Techs' queued maintenance and notes still sync later; a stale copy can't wipe newer notes/inspections because of the id merge. Deletions travel as tombstones (`deletedIds`).
 * **Per-site procedures** live in the site record (`sites.data.inspTpl`): project menu → *📋 Maintenance procedures (this site)*.
@@ -164,13 +173,19 @@ The browser only contains the *publishable* key (public by design – Row Level 
 
 ## Files
 ```
-index.html             app shell
-app.js                 all app logic (vanilla JS)
-styles.css             styles (large touch targets, dark-mode aware, print styles for labels)
-sw.js                  service worker (offline cache)
-manifest.webmanifest   PWA manifest
-icons/                 app icons
-vendor/                html5-qrcode 2.3.8, qrcode-generator 1.4.4, SheetJS xlsx 0.20.3 (bundled locally, so no CDN is needed offline)
+index.html             company homepage (/)
+home.css, home.js      homepage styles and the redirect script (sends demo / auth / label links to /app/)
+sw.js                  retired root service worker (clears old caches, unregisters)
+favicon.ico, robots.txt, sitemap.xml
+assets/, media/        homepage images (equipment photos, sign-off screenshot) and the demo video + poster
+app/index.html         app shell (served at /app/)
+app/app.js             all app logic (vanilla JS)
+app/styles.css         styles (large touch targets, dark-mode aware, print styles for labels)
+app/sw.js              app service worker (offline cache, scope /app/). Bump CACHE on every release
+app/manifest.webmanifest  PWA manifest
+icons/                 app icons (shared by the homepage, app and showcase)
+demo/                  static showcase page
+app/vendor/            html5-qrcode 2.3.8, qrcode-generator 1.4.4, SheetJS xlsx 0.20.3 (bundled locally, so no CDN is needed offline)
 samples/               sample import CSV, sample export xlsx, sample label PDFs, headless end-to-end test script
 screenshots/           mobile screenshots (390×844)
 ```
@@ -202,4 +217,4 @@ Any static host works. Upload the folder contents as-is.
 - Inspection templates are kept per device (in the browser, and in backup files); there's no shared template library between devices.
 - The inspection signature is a finger drawing saved with the record – it is not a certified e-signature.
 - When the app is updated, the new version loads on the second launch (stale-while-revalidate cache).
-  Bump `CACHE` in sw.js with each release.
+  Bump `CACHE` in app/sw.js with each release.

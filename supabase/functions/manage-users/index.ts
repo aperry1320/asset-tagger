@@ -9,8 +9,10 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 // back into the app, ids/emails validated, and an Admin no longer learns another account's role.
 // v6 (custom domain): the app is moving to https://asset-tagger.com (www redirects there). The old github.io address
 // stays allowed so nothing breaks during and after the switch.
+// v7 (homepage): the app moved to https://asset-tagger.com/app/ (the root is now the company homepage), so that is the
+// default invite/reset destination. Any path on asset-tagger.com is still accepted; the CORS allow-list is unchanged.
 const APP_ORIGIN = "https://aperry1320.github.io";
-const APP_URL = APP_ORIGIN + "/asset-tagger/";
+const APP_URL = "https://asset-tagger.com/app/";
 const NEW_ORIGINS = ["https://asset-tagger.com", "https://www.asset-tagger.com"];
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

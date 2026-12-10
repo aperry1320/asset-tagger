@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.3.2';
+const APP_VERSION = '2.4.0';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -1633,7 +1633,7 @@ function demoInspections(assets, t) {
    back. Conflicts: last write wins (whole record). Demo mode never loads any of this. */
 const SB_URL = 'https://xqbptmdhppabqdoyhpdh.supabase.co';
 const SB_KEY = 'sb_publishable_C7SrxDyP2qTDWDrwPaA-5w_YFRfr3XT'; // publishable (public) key – safe in the client; RLS protects data
-// Where this copy of the app is served from (works at /asset-tagger/ on github.io and at / on asset-tagger.com).
+// Where this copy of the app is served from (/app/ on asset-tagger.com; the homepage lives at the root since v2.4.0).
 const APP_URL = (() => {
   const u = new URL(location.href); u.search = ''; u.hash = '';
   u.pathname = u.pathname.replace(/[^\/]*\.[^\/]*$/, ''); // drop a file name such as index.html
@@ -1909,7 +1909,7 @@ function bindAccountButton() {
 function renderLogin(msg = '') {
   setChrome('Asset Tagger', null, ''); setBottomBar('');
   view.innerHTML = `<div class="login-wrap"><div class="card login-card">
-    <div class="login-logo"><img src="icons/icon.svg" alt="" width="56" height="56"></div>
+    <div class="login-logo"><img src="../icons/icon.svg" alt="" width="56" height="56"></div>
     <h2 style="text-align:center;margin:6px 0 2px">Sign in</h2>
     <p class="muted small" style="text-align:center;margin:0 0 12px">Your account decides which sites you can see.</p>
     ${msg ? `<div class="notice warn small" id="loginMsg">${msg}</div>` : ''}
@@ -1919,7 +1919,7 @@ function renderLogin(msg = '') {
       <button class="btn primary block" id="liGo" type="submit">Sign in</button>
     </form>
     <button class="btn block" id="liForgot" style="margin-top:8px">Forgot password? / First time? Set a password</button>
-    <p class="muted small" style="margin:14px 0 0;text-align:center">No account? Ask your site Admin to invite you.<br><a href="?demo=1#/">Try the demo</a> · <a href="demo/">About the app</a></p>
+    <p class="muted small" style="margin:14px 0 0;text-align:center">No account? Ask your site Admin to invite you.<br><a href="?demo=1#/">Try the demo</a> · <a href="../demo/">About the app</a></p>
   </div></div>`;
   $('#loginForm').onsubmit = async e => {
     e.preventDefault();

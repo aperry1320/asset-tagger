@@ -2,33 +2,219 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://xqbptmdhppabqdoyhpdh.supabase.co wss://xqbptmdhppabqdoyhpdh.supabase.co; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b5cab">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Asset Tagger">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="description" content="Offline HVAC / mechanical equipment asset tagging for commissioning">
-<title>Asset Tagger</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="styles.css">
+<meta name="theme-color" content="#08213d">
+<title>Asset Tagger – QR asset tagging for HVAC, electrical and fire safety equipment</title>
+<meta name="description" content="Asset Tagger puts a QR tag on every piece of building equipment. Scan to see its history, run maintenance checklists, prove the tech was at the unit, and get reports. For facilities, data centers, schools and hospitals.">
+<link rel="canonical" href="https://asset-tagger.com/">
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="apple-touch-icon" href="/icons/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Asset Tagger">
+<meta property="og:title" content="Asset Tagger – Know every unit. Prove every visit.">
+<meta property="og:description" content="QR-tag every piece of HVAC, electrical and fire safety equipment. Scan for history, run checklists, sign off with proof the tech was at the unit. Try the live demo, no account needed.">
+<meta property="og:url" content="https://asset-tagger.com/">
+<meta property="og:image" content="https://asset-tagger.com/demo/img/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Asset Tagger – Know every unit. Prove every visit.">
+<meta name="twitter:description" content="QR asset tagging for HVAC, electrical and fire safety equipment. Try the live demo, no account needed.">
+<meta name="twitter:image" content="https://asset-tagger.com/demo/img/og.jpg">
+<link rel="stylesheet" href="/home.css">
+<script src="/home.js"></script>
 </head>
 <body>
-<header class="topbar">
-  <button id="backBtn" class="icon-btn" aria-label="Back" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
-  </button>
-  <h1 id="title">Asset Tagger</h1>
-  <div id="topActions" class="top-actions"></div>
-</header>
-<main id="view"><div class="empty">Loading…</div></main>
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
-<noscript><p style="padding:20px">Asset Tagger needs JavaScript enabled.</p></noscript>
-<script src="vendor/qrcode-generator.js"></script>
-<script src="app.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/" aria-label="Asset Tagger home"><img src="/icons/icon-192.png" width="34" height="34" alt="">Asset Tagger</a>
+  <nav class="nav-links" aria-label="Page sections"><a href="#how">How it works</a><a href="#equipment">Equipment</a><a href="#services">Services</a><a href="#about">About</a><a href="#contact">Contact</a></nav>
+  <a class="btn ghost sm" href="/app/?demo=1">Try the Demo</a>
+  <a class="btn primary sm" href="/app/">Sign In</a>
+</div></header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <p class="kicker">Asset tagging for facility teams</p>
+      <h1>Know every unit.<br>Prove every visit.</h1>
+      <p class="lead">Asset Tagger puts a QR tag on every piece of equipment in your building. Scan it to see its history, run the maintenance checklist, and sign off with proof the tech was standing at the unit.</p>
+      <div class="cta-row">
+        <a class="btn amber lg" href="/app/?demo=1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5l11 7-11 7z"/></svg> Try the Demo</a>
+        <a class="btn ghost-light lg" href="/app/">Sign In</a>
+      </div>
+      <p class="fine">The demo opens in your browser with sample data. No account needed.</p>
+      <p class="fine"><a href="#how">See how it works</a> &nbsp;·&nbsp; <a href="/demo/">Browse the equipment showcase</a></p>
+    </div>
+    <div class="hero-phone"><img src="/demo/img/scan-result.webp" width="300" height="649" alt="Asset Tagger unit screen for air handler AHU-2 showing its QR tag, status and age" fetchpriority="high"></div>
+  </div>
+</section>
+
+<section class="intro" aria-labelledby="what">
+  <div class="wrap">
+    <h2 id="what">Built for the people who keep buildings running</h2>
+    <p class="sub">For facility managers, data centers, schools, hospitals and commercial buildings. No more clipboards and spreadsheets, and it works with no signal in the mechanical room.</p>
+    <ul class="cards3">
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v1"/></svg></span><h3>Know what you have</h3><p>A complete registry of every unit: make, model, serial, location, what feeds it, age and remaining life.</p></li>
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 4.5-3.3 7.8-8 9-4.7-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5L16 9.5"/></svg></span><h3>Prove the work was done</h3><p>Scan-to-sign-off proves the tech was at the unit. The record carries the name, date, time and the scan.</p></li>
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span><h3>Stay ahead of problems</h3><p>Open deficiencies, inspections due, and filters, belts and batteries coming due, flagged before they fail.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="how" id="how" aria-labelledby="how-h">
+  <div class="wrap">
+    <h2 id="how-h">How it works</h2>
+    <p class="sub">Five simple steps, from the first label to the final report. These are screens from the real app.</p>
+    <div class="field">
+      <h3>Step 1 in the field: a weatherproof QR label on every unit</h3>
+      <ul class="gallery"><li><img src="/assets/photos/tagged-chiller.webp" width="800" height="600" loading="lazy" decoding="async" alt="A chiller in a mechanical room with a weatherproof Asset Tagger QR label on its control panel"><span>Chiller</span></li><li><img src="/assets/photos/tagged-generator.webp" width="800" height="600" loading="lazy" decoding="async" alt="A diesel generator set with a weatherproof Asset Tagger QR label on its door"><span>Generator</span></li><li><img src="/assets/photos/tagged-switchgear.webp" width="800" height="600" loading="lazy" decoding="async" alt="Electrical switchgear with a weatherproof Asset Tagger QR label on a door"><span>Switchgear</span></li><li><img src="/assets/photos/tagged-riser.webp" width="800" height="600" loading="lazy" decoding="async" alt="A fire sprinkler riser with a weatherproof Asset Tagger QR label on its control box"><span>Sprinkler riser</span></li></ul>
+      <p class="note">Illustrative images of tagged equipment.</p>
+    </div>
+    <ol class="steps">
+    <li class="step">
+      <div class="shot"><img src="/demo/img/labels.webp" width="300" height="649" loading="lazy" decoding="async" alt="Print labels screen with QR codes for AHU-1, AHU-2 and AHU-3"></div>
+      <div class="stext"><span class="num" aria-hidden="true">1</span><h3>Tag the equipment with QR labels</h3><p>Every unit gets a printed QR label with its tag ID, ready to peel and stick. Print on a label printer or plain paper from the app.</p></div>
+    </li>
+    <li class="step">
+      <div class="shot"><img src="/demo/img/scanner.webp" width="300" height="649" loading="lazy" decoding="async" alt="Scanner screen reading the QR tag on an air handler"></div>
+      <div class="stext"><span class="num" aria-hidden="true">2</span><h3>Scan to pull up the unit</h3><p>Point any phone at the label. The unit opens instantly: status, age and life remaining, what feeds it, filters and belts, nameplate and photos.</p></div>
+    </li>
+    <li class="step">
+      <div class="shot"><img src="/demo/img/inspection-checklist.webp" width="300" height="649" loading="lazy" decoding="async" alt="Inspection checklist for AHU-2 with a failed fan motor amps reading"></div>
+      <div class="stext"><span class="num" aria-hidden="true">3</span><h3>Run the maintenance checklist</h3><p>Step-by-step checklists for each equipment type. Mark each line done, not applicable or fail, record readings, and add a note on anything that fails.</p></div>
+    </li>
+    <li class="step">
+      <div class="shot"><img src="/assets/signoff.webp" width="300" height="649" loading="lazy" decoding="async" alt="Sign-off screen with the green Verified by QR scan badge"></div>
+      <div class="stext"><span class="num" aria-hidden="true">4</span><h3>Sign off at the unit, with proof</h3><p>Sign-off stays locked until the tech scans that unit’s tag. The finished record is stamped “Verified by QR scan” with the name and time.</p></div>
+    </li>
+    <li class="step">
+      <div class="shot"><img src="/demo/img/inspections-due.webp" width="300" height="649" loading="lazy" decoding="async" alt="Inspections screen showing overdue items and open deficiencies"></div>
+      <div class="stext"><span class="num" aria-hidden="true">5</span><h3>See reports and history</h3><p>Open deficiencies, inspections due, parts coming due and every past visit, all in one place. Export to Excel or email a report.</p></div>
+    </li>
+    </ol>
+
+    <div class="video-card">
+      <h3 id="vid-h">Watch the 4½-minute walkthrough</h3>
+      <p class="sub">A narrated tour of the app, including how the maintenance sign-off works.</p>
+      <div class="video">
+        <video controls preload="none" playsinline poster="/media/poster.jpg" width="1280" height="720" aria-labelledby="vid-h">
+          <source src="/media/asset-tagger-demo.mp4" type="video/mp4">
+          Your browser can't play this video. <a href="/media/asset-tagger-demo.mp4">Download it here</a>.
+        </video>
+      </div>
+      <details class="transcript"><summary>Read the video transcript</summary>
+<p>Welcome to Asset Tagger. It puts a QR tag on every piece of building equipment, mechanical, electrical, and fire and life safety, so anyone can scan it and see what it is, how old it is, and when it was last serviced.</p>
+<p>It was built by an HVAC field pro with twenty-six years of hands-on experience, for owners, facility teams, and contractors, from office buildings and hospitals to data centers, who are tired of clipboards and spreadsheets.</p>
+<p>Let's take a quick tour. This is demo mode, with made-up sample data. The home screen lists your sites, with the asset count, how many are commissioned, and any open issues.</p>
+<p>Filters and belts that are coming due show up right at the top, so nothing gets missed.</p>
+<p>Let's open the Sample Medical Office Building.</p>
+<p>Here's the equipment list. The chips filter by status, and the search box finds a unit by tag, model, serial number, or room.</p>
+<p>Filters and sort narrows it down further, by building, floor, equipment type, or what a unit is fed from.</p>
+<p>Asset Tagger isn't only for HVAC. There are twenty-five equipment types, covering electrical and critical power, and fire and life safety, so it fits data centers too. Here, a battery cabinet is flagged as past its service life.</p>
+<p>Tap any unit to open it. We'll use air handler AHU-1.</p>
+<p>At the top is the unit's QR tag, its status, and its age with the life expectancy remaining.</p>
+<p>Below that are the inspection history and tech notes, then what the unit is fed from, its electrical power, and its age and remaining life.</p>
+<p>Then its filters and belts, with sizes, quantities, and schedules.</p>
+<p>The app builds a parts-due list, with order totals, that you can email straight to your supplier.</p>
+<p>And at the bottom, the nameplate details and photos, so the information is always with the unit.</p>
+<p>Now the main event: maintenance. Techs do most of it, so we'll switch to the Tech view.</p>
+<p>Here is the key idea. A tech can't sign off on work just by tapping a button. They have to scan the QR tag on that unit first. That scan is proof they were physically standing at the equipment.</p>
+<p>Let's start an inspection.</p>
+<p>See the lock? Complete stays locked until the tag is scanned.</p>
+<p>Tap scan tag, and point the phone's camera at the tag on the unit. It has to match this exact unit. A different tag, or just typing in the number, won't unlock it.</p>
+<p>That's it. The unit is verified, and sign-off stays unlocked for four hours, so the tech can work through the whole visit.</p>
+<p>Now the inspection checklist. Each step is marked done, not applicable, or fail, and some ask for a reading, like fan motor amps.</p>
+<p>Work down the list: filters, belts, bearings, coils, drain pan, dampers, and controls.</p>
+<p>Add your name, and tap Complete.</p>
+<p>The sign-off screen shows the result, and this green badge: verified by QR scan. Add a signature with your finger, then sign and complete.</p>
+<p>Here's the finished record: who signed, when, and the proof it was scanned on site.</p>
+<p>Back on the unit, today's inspection is in the history with a green Q R badge. That proof carries into reports and exports.</p>
+<p>Filters and belts work the same way. Tap replaced, confirm, and the app logs it with the scan proof, then schedules the next due date for you.</p>
+<p>Last, add a note, like a noisy bearing or a filter size change. Every note is saved with the tech's name and the time.</p>
+<p>Asset Tagger has three access levels, and this switch lets you view the app as each one. A Tech runs inspections, signs off by scanning, replaces filters, and adds notes.</p>
+<p>Admins manage their own sites. They add or remove users there, and edit the maintenance procedures, for a whole equipment type or for a single unit.</p>
+<p>And the owner level can add, edit, and delete everything: every site, every unit, and every user.</p>
+<p>Mechanical rooms and rooftops often have no signal, so the app works offline. Everything saves on the phone and syncs when you're back online.</p>
+<p>That's Asset Tagger. Beyond the app, we offer the service to go with it. We'll set up your sites and your users. We'll tag your equipment at the level you choose, from critical equipment only, all the way up to the full site. And we'll train your team, hands-on, to use the app.</p>
+<p>To get a quote, email assettagger20 at gmail dot com. And to see everything we can tag, visit the showcase page, at the link on your screen. Thanks for watching.</p>
+      </details>
+    </div>
+  </div>
+</section>
+
+<section class="try" aria-labelledby="try-h">
+  <div class="wrap">
+    <h2 id="try-h">Try it yourself, in about two minutes</h2>
+    <p>Open the live demo with sample sites and equipment. Scan a tag, run an inspection and see the sign-off proof. Nothing to install and no account needed.</p>
+    <div class="cta-row center">
+      <a class="btn amber lg" href="/app/?demo=1"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5l11 7-11 7z"/></svg> Try the Demo</a>
+      <a class="btn ghost-light lg" href="/app/">Sign In</a>
+    </div>
+  </div>
+</section>
+
+<section class="equip" id="equipment" aria-labelledby="eq-h">
+  <div class="wrap">
+    <h2 id="eq-h">Equipment we tag</h2>
+    <p class="sub">25 equipment types, each with its own maintenance checklist.</p>
+    <div class="cols3">
+      <div class="ecard"><h3><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8a3 3 0 1 1-3 3"/></svg></span>HVAC</h3><ul class="chips"><li>Chillers</li><li>RTUs</li><li>AHUs</li><li>Cooling towers</li><li>Pumps</li><li>Boilers</li><li>VAVs</li><li>Fan coils</li><li>Exhaust fans</li><li>Heat exchangers</li><li>VRF units</li></ul></div>
+      <div class="ecard"><h3><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg></span>Electrical &amp; Critical Power</h3><ul class="chips"><li>Electrical panels</li><li>Switchgear</li><li>ATS</li><li>Generators</li><li>UPS</li><li>Battery strings</li><li>PDUs</li><li>CRAC / CRAH</li></ul></div>
+      <div class="ecard"><h3><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 22c4 0 7-2.8 7-6.6 0-3.4-2.2-5.2-3.6-7.4C14.600 6 14 4 14 2c-3 1.600-6 5-6 9-1.200-.6-2-1.800-2.200-3C4.700 9.700 5 12 5 15.400 5 19.200 8 22 12 22z"/></svg></span>Fire &amp; Life Safety</h3><ul class="chips"><li>Fire alarm panels</li><li>Sprinkler risers</li><li>Fire pumps</li><li>Extinguishers</li><li>Dampers</li><li>Emergency lights</li></ul></div>
+    </div>
+    <p class="center-link"><a href="/demo/">See the full equipment showcase &rarr;</a></p>
+  </div>
+</section>
+
+<section class="services" id="services" aria-labelledby="sv-h">
+  <div class="wrap">
+    <h2 id="sv-h">We can set it up for you</h2>
+    <p class="sub">Use the app on your own, or let us handle the work of getting your site tagged.</p>
+    <ul class="cards3">
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s7-6.100 7-11a7 7 0 0 0-14 0c0 4.900 7 11 7 11z"/><circle cx="12" cy="10" r="2.500"/></svg></span><h3>Site setup</h3><p>We set up your sites and users and get your equipment list into the app, ready for your team.</p></li>
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v1"/></svg></span><h3>Tagging at the level you choose</h3><p>From critical equipment only, up to the full site. We tag and label the equipment on site.</p></li>
+      <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.500V16c0 1.500 3 3 6 3s6-1.500 6-3v-4.500"/></svg></span><h3>Demo and training</h3><p>A hands-on walkthrough so your techs and managers can use the app with confidence from day one.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="about" id="about" aria-labelledby="ab-h">
+  <div class="wrap about-grid">
+    <div>
+      <h2 id="ab-h">From the founder</h2>
+      <blockquote>
+        <p>I'm Andrew Perry. I've spent more than 26 years doing hands-on HVAC and mechanical work, including OEM service for Trane, Daikin Applied and Johnson Controls, and about seven years leading mechanical commissioning on projects that include data centers and VA hospitals.</p>
+        <p>I built Asset Tagger because I know what a mechanical room looks like on a bad day: no signal, a clipboard, and a unit nobody has a record for. It's meant to be simple enough for a tech to use on a rooftop, and solid enough for a facility manager to trust.</p>
+      </blockquote>
+      <p class="sig">Andrew Perry, founder</p>
+    </div>
+    <ul class="creds" aria-label="Background">
+      <li><b>26+ years</b> hands-on HVAC and mechanical</li>
+      <li><b>OEM service</b> at Trane, Daikin Applied and Johnson Controls</li>
+      <li><b>~7 years</b> leading mechanical commissioning</li>
+      <li><b>Data center</b> and VA hospital project experience</li>
+    </ul>
+  </div>
+</section>
+
+<section class="contact" id="contact" aria-labelledby="ct-h">
+  <div class="wrap">
+    <h2 id="ct-h">Get a quote or ask a question</h2>
+    <p>Tell us about your site and what you'd like tagged, and we'll get back to you by email.</p>
+    <div class="cta-row center">
+      <a class="btn amber lg" href="mailto:assettagger20@gmail.com?subject=Asset%20Tagger%20inquiry"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> assettagger20@gmail.com</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot"><div class="wrap">
+  <a class="brand" href="/"><img src="/icons/icon-192.png" width="28" height="28" alt="">Asset Tagger</a>
+  <nav aria-label="Footer"><a href="/app/">Sign In</a><a href="/app/?demo=1">Try the Demo</a><a href="/demo/">Equipment showcase</a><a href="mailto:assettagger20@gmail.com">Email us</a></nav>
+  <p>&copy; 2026 Asset Tagger</p>
+</div></footer>
 </body>
 </html>
