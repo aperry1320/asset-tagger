@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.assettagger.app",
+      "sha256_cert_fingerprints": [
+        "E9:A4:CD:FE:73:C2:48:20:0D:F5:9E:C2:D3:C7:4E:A7:78:D9:F0:4D:10:3B:48:B7:C6:00:13:DA:DA:EC:4D:53"
+      ]
+    }
+  }
+]

@@ -2,7 +2,7 @@
    Vanilla JS, data in IndexedDB. Vendor libs (loaded on demand): html5-qrcode, SheetJS (xlsx); qrcode-generator loaded up front. */
 'use strict';
 (() => {
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.2';
 /* Demo mode (?demo=1): separate IndexedDB + storage keys, preloaded sample data. Never touches the real 'asset-tagger' DB. */
 const DEMO = /(?:^|[?&])demo=1(?:&|$)/.test(location.search.slice(1));
 /* ?local=1: the old single-device mode (no account, data only in this browser) – kept for viewing pre-v2 data and for tests. */
@@ -3356,7 +3356,7 @@ async function renderSettings() {
       ${standalone ? '<p>✅ Running as an installed app.</p>' : `<p class="small"><b>iPhone (Safari):</b> Share button → <i>Add to Home Screen</i>.<br><b>Android (Chrome):</b> ⋮ menu → <i>Install app</i> / <i>Add to Home screen</i>.</p>`}
       <p class="small muted">Once installed it opens full-screen and works with no signal. Live camera scanning requires the app to be served over https.</p></div>
     ${CLOUD_ON ? '' : '<div class="card"><div class="lbl">Danger zone</div><button class="btn danger block" id="wipe">Delete ALL data on this device</button></div>'}
-    <p class="muted small" style="text-align:center">Asset Tagger v${APP_VERSION}</p>`;
+    <p class="muted small" style="text-align:center"><a href="/privacy/">Privacy Policy</a> · <a href="/delete-account/">Delete my account</a><br>Asset Tagger v${APP_VERSION}</p>`;
   const pb = $('#persistBtn'); if (pb) pb.onclick = async () => { const ok = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false; toast(ok ? 'Storage protection on' : 'Browser declined — install to home screen and try again'); route(); };
   const doBackup = async share => {
     toast('Preparing backup…');

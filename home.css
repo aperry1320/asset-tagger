@@ -159,3 +159,13 @@ blockquote p{font-size:18px;color:#26384b}
   .hero-notes{grid-area:notes;align-self:start}
 }
 @media(max-width:859px){.hero-video{margin-top:4px}}
+/* legal pages: /privacy/ and /delete-account/ */
+.legal{padding:40px 0 64px}
+.legal .wrap{max-width:780px}
+.legal h1{font-size:clamp(30px,5vw,42px);font-weight:800;color:var(--navy);margin-bottom:6px}
+.legal h2{font-size:24px;margin:34px 0 10px}
+.legal h3{font-size:18px;margin:20px 0 6px;color:var(--navy)}
+.legal p{margin:0 0 12px}
+.legal ul,.legal ol{margin:0 0 12px;padding-left:24px}
+.legal li{margin:6px 0}
+.legal-date{color:var(--muted);font-size:15px;margin-bottom:22px!important}
